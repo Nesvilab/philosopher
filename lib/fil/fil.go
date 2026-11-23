@@ -10,6 +10,7 @@ import (
 	"github.com/Nesvilab/philosopher/lib/mod"
 	"github.com/Nesvilab/philosopher/lib/rep"
 	"github.com/Nesvilab/philosopher/lib/sys"
+	"github.com/Nesvilab/philosopher/lib/uti"
 	"os"
 	"path/filepath"
 	"sort"
@@ -676,7 +677,10 @@ func processProteinInferenceIdentifications(psm id.PepIDList, razorMap map[strin
 		_, ok := proteinList[i.Protein]
 		if !ok {
 
+			// the header ProtXML.Read gives a protein without a description; the protein
+			// report finds the database record from it, and slices it, so it cannot be empty
 			p := id.ProteinIdentification{
+				OriginalHeader: i.Protein + " ",
 				GroupNumber:    0,
 				GroupSiblingID: "a",
 				ProteinName:    i.Protein,
@@ -757,7 +761,7 @@ func processProteinInferenceIdentifications(psm id.PepIDList, razorMap map[strin
 				Razor:              1,
 			}
 
-			for j := range i.AlternativeProteins {
+			for _, j := range uti.SortedKeys(i.AlternativeProteins) {
 				pep.PeptideParentProtein = append(pep.PeptideParentProtein, j)
 				pro.IndistinguishableProtein = append(pro.IndistinguishableProtein, j)
 			}

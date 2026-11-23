@@ -2,7 +2,7 @@ package inf
 
 import (
 	"fmt"
-	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -219,7 +219,9 @@ func ProteinInference(psm id.PepIDList) (id.PepIDList, map[string]string, map[st
 	return psm, razorMap, proteinCoverageMap
 }
 
-// calculateProteinCoverage returns a percentage of coverage based on a set of peptides
+// calculateProteinCoverage returns, for each protein, the percentage of its sequence covered
+// by its peptides, counting every place each peptide occurs. A protein missing from the
+// database has a coverage of 0.
 func calculateProteinCoverage(proteinPepSeqMap map[string][]string, db dat.Base) map[string]float64 {
 
 	var coverage = make(map[string]float64)
@@ -231,25 +233,36 @@ func calculateProteinCoverage(proteinPepSeqMap map[string][]string, db dat.Base)
 
 	for k, v := range proteinPepSeqMap {
 
-		var peptides = make(map[string]uint8)
-		for _, i := range v {
-			peptides[i]++
+		seq := protSeq[k]
+		if len(seq) == 0 {
+			coverage[k] = 0
+			continue
 		}
 
-		CoveredSequence := protSeq[k]
-		for pep := range peptides {
-
-			re := regexp.MustCompile(pep)
-			loc := re.FindStringIndex(protSeq[k])
-
-			if len(loc) > 0 {
-				CoveredSequence = strings.ReplaceAll(protSeq[k], protSeq[k][loc[0]:loc[1]], strings.Repeat("X", len(pep)))
+		covered := make([]bool, len(seq))
+		for _, pep := range slices.Compact(slices.Sorted(slices.Values(v))) {
+			if len(pep) == 0 {
+				continue
+			}
+			for start := 0; ; start++ {
+				i := strings.Index(seq[start:], pep)
+				if i < 0 {
+					break
+				}
+				start += i
+				for j := start; j < start+len(pep); j++ {
+					covered[j] = true
+				}
 			}
 		}
 
-		cov := regexp.MustCompile("X")
-		matches := cov.FindAllStringIndex(CoveredSequence, -1)
-		coverage[k] = uti.Round(float64(len(matches))/float64(len(CoveredSequence))*100, 5, 2)
+		count := 0
+		for _, c := range covered {
+			if c {
+				count++
+			}
+		}
+		coverage[k] = uti.Round(float64(count)/float64(len(seq))*100, 5, 2)
 	}
 
 	return coverage
