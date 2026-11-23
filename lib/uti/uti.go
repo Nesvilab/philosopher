@@ -3,15 +3,27 @@ package uti
 
 import (
 	"bufio"
+	"cmp"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/Nesvilab/philosopher/lib/msg"
 )
+
+// SortedKeys returns the keys of m in ascending order. Go visits map entries in a
+// different order on every run, so a loop whose result depends on the visiting order
+// ranges over SortedKeys(m) instead of m to give the same output for the same input.
+func SortedKeys[K cmp.Ordered, V any](m map[K]V) []K {
+	keys := slices.AppendSeq(make([]K, 0, len(m)), maps.Keys(m))
+	slices.Sort(keys)
+	return keys
+}
 
 // Round serves the rol of the missing math.Round function
 func Round(val float64, roundOn float64, places int) (newVal float64) {

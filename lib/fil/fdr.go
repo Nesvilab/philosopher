@@ -12,6 +12,7 @@ import (
 	"github.com/Nesvilab/philosopher/lib/id"
 	"github.com/Nesvilab/philosopher/lib/msg"
 	"github.com/Nesvilab/philosopher/lib/raz"
+	"github.com/Nesvilab/philosopher/lib/uti"
 
 	"github.com/sirupsen/logrus"
 )
@@ -26,22 +27,23 @@ func PepXMLFDRFilter(input map[string]id.PepIDListPtrs, targetFDR float64, level
 	var list id.PepIDListPtrs
 	var minProb float64 = 10
 
-	// move all entries from map to list for psm, peptide, and ion
+	// move all entries from map to list for psm, peptide, and ion. The keys are visited in
+	// sorted order: the list is sorted by Probability next, and entries tied on every sort
+	// key would otherwise keep the map's random order and differ from run to run
+	keys := uti.SortedKeys(input)
 	if strings.EqualFold(level, "PSM") {
-		for _, i := range input {
-			for _, j := range i {
-				list = append(list, j)
-			}
+		for _, k := range keys {
+			list = append(list, input[k]...)
 		}
 	} else if strings.EqualFold(level, "Peptide") {
 		// 0 index means the one with the highest score
-		for _, i := range input {
-			list = append(list, i[0])
+		for _, k := range keys {
+			list = append(list, input[k][0])
 		}
 	} else if strings.EqualFold(level, "Ion") {
 		// 0 index means the one with the highest score
-		for _, i := range input {
-			list = append(list, i[0])
+		for _, k := range keys {
+			list = append(list, input[k][0])
 		}
 	}
 
@@ -357,9 +359,10 @@ func RazorFilter(p id.ProtXML, minPepLen ...int) id.ProtXML {
 
 		// get the best protein candidate for each peptide sequence and make the razor pair
 		for _, k := range rList {
-			// 1st pass: mark all cases with weight > 0.5
-			for pt, w := range r[k].MappedProteins {
-				if w.W > 0.5 {
+			// 1st pass: mark all cases with weight > 0.5. Proteins are visited in sorted order,
+			// so that when two of them pass, the same one is chosen on every run
+			for _, pt := range uti.SortedKeys(r[k].MappedProteins) {
+				if r[k].MappedProteins[pt].W > 0.5 {
 					razorPair[k] = pt
 				}
 			}

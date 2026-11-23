@@ -1,5 +1,10 @@
 package mod
 
+import (
+	"cmp"
+	"slices"
+)
+
 // Modifications is a collection of modifications
 type Modifications struct {
 	Index map[string]Modification
@@ -31,6 +36,8 @@ type ModificationsSlice struct {
 	IndexSlice []Modification
 }
 
+// ToSlice returns the modifications ordered by Index, so that the slice does not take
+// the random order of the map and is the same on every run.
 func (m Modifications) ToSlice() ModificationsSlice {
 	IndexSlice := make([]Modification, 0, len(m.Index))
 	for k, v := range m.Index {
@@ -39,6 +46,7 @@ func (m Modifications) ToSlice() ModificationsSlice {
 			panic(nil)
 		}
 	}
+	slices.SortFunc(IndexSlice, func(a, b Modification) int { return cmp.Compare(a.Index, b.Index) })
 	return ModificationsSlice{IndexSlice: IndexSlice}
 }
 func (m ModificationsSlice) ToMap() Modifications {

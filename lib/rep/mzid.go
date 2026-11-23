@@ -1076,13 +1076,15 @@ func (e Evidence) MzIdentMLReport(version, database string) {
 						},
 					}
 
-					for _, k := range j.TotalPeptideIons {
+					// list the ions and their spectra in sorted order, not in the random map order
+					for _, ion := range id.SortedIonForms(j.TotalPeptideIons) {
+						k := j.TotalPeptideIons[ion]
 						peph := &psi.PeptideHypothesis{
 							PeptideEvidenceRef: pepRef[k.Sequence],
 						}
 						_ = k
 
-						for l := range k.Spectra {
+						for _, l := range id.SortedSpectra(k.Spectra) {
 							siir := psi.SpectrumIdentificationItemRef{
 								SpectrumIdentificationItemRef: specRef[l],
 							}

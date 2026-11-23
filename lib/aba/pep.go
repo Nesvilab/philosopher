@@ -19,6 +19,7 @@ import (
 	"github.com/Nesvilab/philosopher/lib/msg"
 	"github.com/Nesvilab/philosopher/lib/rep"
 	"github.com/Nesvilab/philosopher/lib/sys"
+	"github.com/Nesvilab/philosopher/lib/uti"
 
 	"github.com/sirupsen/logrus"
 )
@@ -167,7 +168,9 @@ func SummarizeAttributes(evidences rep.CombinedPeptideEvidenceList, datasets map
 	var chargeMap = make(map[string][]uint8)
 	var bestPSM = make(map[string]float64)
 
-	for k := range datasets {
+	// visit the data sets in name order: when they disagree on a peptide's protein or gene,
+	// the last one visited is reported, and it must be the same one on every run
+	for _, k := range uti.SortedKeys(datasets) {
 
 		os.Chdir(k)
 
@@ -304,7 +307,7 @@ func savePeptideAbacusResult(session string, evidences rep.CombinedPeptideEviden
 		line += fmt.Sprintf("%s\t", i.Sequence)
 
 		var c []string
-		for j := range i.ChargeStates {
+		for _, j := range uti.SortedKeys(i.ChargeStates) {
 			c = append(c, strconv.Itoa(int(j)))
 		}
 		line += fmt.Sprintf("%s\t", strings.Join(c, ","))

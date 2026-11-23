@@ -743,7 +743,8 @@ func rollUpPeptides(evi rep.Evidence, spectrumMap map[id.SpectrumType]iso.Labels
 
 		evi.Peptides[j].Labels = &iso.Labels{}
 
-		for k := range evi.Peptides[j].Spectra {
+		// sum the spectra in a fixed order; floating-point sums in map order differ in the last bits from run to run
+		for _, k := range id.SortedSpectra(evi.Peptides[j].Spectra) {
 
 			i, ok := spectrumMap[k]
 			if ok {
@@ -1088,7 +1089,8 @@ func rollUpPeptideIons(evi rep.Evidence, spectrumMap map[id.SpectrumType]iso.Lab
 
 		evi.Ions[j].Labels = &iso.Labels{}
 
-		for k := range evi.Ions[j].Spectra {
+		// sum the spectra in a fixed order; floating-point sums in map order differ in the last bits from run to run
+		for _, k := range id.SortedSpectra(evi.Ions[j].Spectra) {
 
 			i, ok := spectrumMap[k]
 			if ok {
@@ -1433,9 +1435,12 @@ func rollUpProteins(evi rep.Evidence, spectrumMap map[id.SpectrumType]iso.Labels
 		evi.Proteins[j].UniqueLabels = &iso.Labels{}
 		evi.Proteins[j].URazorLabels = &iso.Labels{}
 
-		for _, k := range evi.Proteins[j].TotalPeptideIons {
+		// sum the ions and their spectra in a fixed order; floating-point sums in map order
+		// differ in the last bits from run to run
+		for _, ion := range id.SortedIonForms(evi.Proteins[j].TotalPeptideIons) {
+			k := evi.Proteins[j].TotalPeptideIons[ion]
 			if k.Protein == evi.Proteins[j].PartHeader {
-				for l := range k.Spectra {
+				for _, l := range id.SortedSpectra(k.Spectra) {
 
 					i, ok := spectrumMap[l]
 					if ok {

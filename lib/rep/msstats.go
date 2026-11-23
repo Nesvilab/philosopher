@@ -12,6 +12,7 @@ import (
 
 	"github.com/Nesvilab/philosopher/lib/id"
 	"github.com/Nesvilab/philosopher/lib/msg"
+	"github.com/Nesvilab/philosopher/lib/uti"
 )
 
 // MetaMSstatsReport report all psms from study that passed the FDR filter
@@ -125,15 +126,13 @@ func (evi Evidence) MetaMSstatsReport(workspace, brand string, channels int, has
 		parts := strings.Split(i.Spectrum, ".")
 		fileName = fmt.Sprintf("%s.mzML", parts[0])
 
+		// list mapped genes and proteins in sorted order, not in the run-to-run random map order
 		var mappedGenes []string
-		for j := range i.MappedGenes {
+		for _, j := range uti.SortedKeys(i.MappedGenes) {
 			mappedGenes = append(mappedGenes, strings.Replace(j, ",", ";", -1))
 		}
 
-		var mappedProteins []string
-		for j := range i.MappedProteins {
-			mappedProteins = append(mappedProteins, j)
-		}
+		mappedProteins := uti.SortedKeys(i.MappedProteins)
 
 		line := fmt.Sprintf("%s,%s,%s,%s,%.4f,%d,%d,%d,%s,%s,%s,%s,%s,%s,%t,%.4f,%.6f",
 			i.Spectrum,

@@ -1,12 +1,15 @@
 package id
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -82,6 +85,23 @@ type IonFormType struct {
 
 func (e IonFormType) Str() string {
 	return fmt.Sprintf("%s#%d#%.4f", e.Peptide, e.AssumedCharge, e.CalcNeutralPepMass)
+}
+
+// Compare orders ions by peptide sequence, then charge, then neutral mass.
+func (e IonFormType) Compare(o IonFormType) int {
+	return cmp.Or(
+		cmp.Compare(e.Peptide, o.Peptide),
+		cmp.Compare(e.AssumedCharge, o.AssumedCharge),
+		cmp.Compare(e.CalcNeutralPepMass, o.CalcNeutralPepMass),
+	)
+}
+
+// SortedIonForms returns the keys of m in Compare order, for loops whose result must
+// not depend on Go's random map order.
+func SortedIonForms[V any](m map[IonFormType]V) []IonFormType {
+	keys := slices.AppendSeq(make([]IonFormType, 0, len(m)), maps.Keys(m))
+	slices.SortFunc(keys, IonFormType.Compare)
+	return keys
 }
 
 func (e PeptideIonIdentification) IonForm() IonFormType {

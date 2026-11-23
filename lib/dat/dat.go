@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/Nesvilab/philosopher/lib/met"
 	"github.com/Nesvilab/philosopher/lib/sys"
+	"github.com/Nesvilab/philosopher/lib/uti"
 
 	"github.com/go-resty/resty/v2"
 	"github.com/sirupsen/logrus"
@@ -123,6 +125,9 @@ func Run(m met.Data) met.Data {
 	return m
 }
 
+// fastaChunkSize is the number of FASTA entries ParseFile sends at a time
+const fastaChunkSize = 1 << 14
+
 // ProcessDB_and_serialize determines the type of sequence and sends it to the appropriate parsing function
 func (d *Base) ProcessDBAndSerialize(filename, decoyTag string, verbose bool) {
 	nproc := runtime.GOMAXPROCS(0)
@@ -133,7 +138,24 @@ func (d *Base) ProcessDBAndSerialize(filename, decoyTag string, verbose bool) {
 		defer wg.Done()
 		d.RecordsLen = ParseFile(filename, entriesChunk)
 	}()
-	var entriesChunkRecv <-chan []fas.FastaEntry = entriesChunk
+
+	// hand chunk n to worker n % nproc, instead of to whichever worker is free, so that
+	// each part file holds a fixed set of chunks and restoreImpl can put the records back
+	// in FASTA order; with a free-for-all the record order changed from run to run
+	workerChunks := make([]chan []fas.FastaEntry, nproc)
+	for i := range workerChunks {
+		workerChunks[i] = make(chan []fas.FastaEntry, 1)
+	}
+	go func() {
+		n := 0
+		for fastaSlice := range entriesChunk {
+			workerChunks[n%nproc] <- fastaSlice
+			n++
+		}
+		for _, c := range workerChunks {
+			close(c)
+		}
+	}()
 
 	wg.Add(nproc)
 	d.NParts = uint(nproc)
@@ -164,7 +186,7 @@ func (d *Base) ProcessDBAndSerialize(filename, decoyTag string, verbose bool) {
 			enc := msgpack.NewEncoder(bo)
 			enc.UseInternedStrings(false)
 			enc.UseArrayEncodedStructs(true)
-			for fastaSlice := range entriesChunkRecv {
+			for fastaSlice := range workerChunks[i] {
 				d.PartsLen[i] += len(fastaSlice)
 				for _, e := range fastaSlice {
 					class := Classify(e.Header, decoyTag)
@@ -184,7 +206,7 @@ func ParseFile(filename string, entriesChunk chan<- []fas.FastaEntry) int {
 	defer f.Close()
 	scanner := bufio.NewScanner(f)
 	n_entries := 0
-	const chunk_size = 1 << 14
+	const chunk_size = fastaChunkSize
 	fastaSlice := make([]fas.FastaEntry, 0, chunk_size)
 	for scanner.Scan() {
 		if len(scanner.Bytes()) > 0 && scanner.Bytes()[0] == '>' {
@@ -333,7 +355,10 @@ func (d *Base) Create(temp, add, tag string, crap, noD, cTag bool, decoyMode int
 				idMap[keyToCheck] = struct{}{}
 			}
 
-			for k, v := range crapMap {
+			// visit the contaminants in sorted order: when two share a protein ID only the
+			// first is added, and it must be the same one on every run
+			for _, k := range uti.SortedKeys(crapMap) {
+				v := crapMap[k]
 				keyToCheck := k
 				if g, ok := extractProteinID(k); ok {
 					keyToCheck = g
@@ -356,8 +381,11 @@ func (d *Base) Create(temp, add, tag string, crap, noD, cTag bool, decoyMode int
 
 		}
 
-		for h, s := range db {
+		// visit the entries in sorted order: when the input already holds a decoy-tagged
+		// entry, it and the generated decoy share a header, and the one written last is kept
+		for _, h := range uti.SortedKeys(db) {
 
+			s := db[h]
 			th := ">" + h
 			d.TaDeDB[th] = s
 
@@ -549,12 +577,9 @@ func (d *Base) restoreImpl(filename string) {
 		panic(err)
 	}
 	d.Records = make([]Record, d.RecordsLen)
+	ranges := d.partRanges()
 	var wg sync.WaitGroup
 	wg.Add(int(d.NParts))
-	partsLen_cumsum := make([]int, len(d.PartsLen)+1)
-	for i, e := range d.PartsLen {
-		partsLen_cumsum[i+1] = e + partsLen_cumsum[i]
-	}
 	for i := uint(0); i < d.NParts; i++ {
 		go func(i uint) {
 			defer wg.Done()
@@ -564,18 +589,50 @@ func (d *Base) restoreImpl(filename string) {
 				msg.ReadFile(e, "error")
 				panic(e)
 			}
+			defer input.Close()
 			bi := bufio.NewReader(input)
 			dec := msgpack.NewDecoder(bi)
-			start, end := partsLen_cumsum[i], partsLen_cumsum[i+1]
-			for idx := start; idx < end; idx++ {
-				err := dec.Decode(&d.Records[idx])
-				if err != nil {
-					panic(err)
+			for _, r := range ranges[i] {
+				for idx := r[0]; idx < r[1]; idx++ {
+					err := dec.Decode(&d.Records[idx])
+					if err != nil {
+						panic(err)
+					}
 				}
 			}
 		}(i)
 	}
 	wg.Wait()
+}
+
+// partRanges returns, for each part file, the [start, end) ranges of Records it holds, in
+// the order they were written. ProcessDBAndSerialize writes FASTA chunk n to part n % NParts,
+// so restoring along these ranges gives the records in FASTA order.
+func (d *Base) partRanges() [][][2]int {
+
+	nParts := int(d.NParts)
+	ranges := make([][][2]int, nParts)
+	counts := make([]int, nParts)
+
+	for n, start := 0, 0; start < d.RecordsLen; n, start = n+1, start+fastaChunkSize {
+		end := min(start+fastaChunkSize, d.RecordsLen)
+		ranges[n%nParts] = append(ranges[n%nParts], [2]int{start, end})
+		counts[n%nParts] += end - start
+	}
+
+	// a database bin written by an earlier version holds each part's records as one block
+	if !slices.Equal(counts, d.PartsLen) {
+		ranges = make([][][2]int, nParts)
+		start := 0
+		for i, n := range d.PartsLen {
+			if i < nParts {
+				ranges[i] = [][2]int{{start, start + n}}
+			}
+			start += n
+		}
+	}
+
+	return ranges
 }
 
 // RestoreWithPath reads philosopher results files and restore the data sctructure

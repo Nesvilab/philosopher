@@ -1279,7 +1279,10 @@ func calculateIonPurity(d, f string, mz mzn.MsData, evi []rep.PSMEvidence) []rep
 
 			isotopesInt := 0.0
 
-			for k, v := range ions {
+			// sum the peaks in m/z order; a floating-point sum in map order differs in the
+			// last bits from run to run, which can change the purity when every peak is an isotope
+			for _, k := range uti.SortedKeys(ions) {
+				v := ions[k]
 				for _, m := range mzRatio {
 					if math.Abs(v2.Precursor.TargetIon-k) <= (m+0.025) && math.Abs(v2.Precursor.TargetIon-k) >= (m-0.025) {
 						isotopesInt += v

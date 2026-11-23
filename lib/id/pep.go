@@ -1,12 +1,15 @@
 package id
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,6 +60,20 @@ type PepXML4Serialiazation struct {
 type SpectrumType struct{ Spectrum, FileName string }
 
 func (s SpectrumType) Str() string { return fmt.Sprintf("%s#%s", s.Spectrum, s.FileName) }
+
+// Compare orders spectra by spectrum name, then by file name.
+func (s SpectrumType) Compare(o SpectrumType) int {
+	return cmp.Or(cmp.Compare(s.Spectrum, o.Spectrum), cmp.Compare(s.FileName, o.FileName))
+}
+
+// SortedSpectra returns the keys of m in Compare order, for loops whose result must not
+// depend on Go's random map order.
+func SortedSpectra[V any](m map[SpectrumType]V) []SpectrumType {
+	keys := slices.AppendSeq(make([]SpectrumType, 0, len(m)), maps.Keys(m))
+	slices.SortFunc(keys, SpectrumType.Compare)
+	return keys
+}
+
 func (p PeptideIdentification) SpectrumFileName() SpectrumType {
 	return SpectrumType{p.Spectrum, p.SpectrumFile}
 }
@@ -308,7 +325,6 @@ func ReadPepXMLInput(xmlFile, decoyTag, temp string, models bool) (PepIDListPtrs
 
 	var files = make(map[string]struct{})
 	var params []spc.Parameter
-	var modsIndex = make(map[string]mod.Modification)
 	var searchEngine string
 
 	if strings.Contains(xmlFile, "pep.xml") || strings.Contains(xmlFile, "pepXML") {
@@ -343,12 +359,12 @@ func ReadPepXMLInput(xmlFile, decoyTag, temp string, models bool) (PepIDListPtrs
 	}
 
 	pepIdentList := make([]PepIDList, len(files))
+	fileMods := make([]map[string]mod.Modification, len(files))
 	sortedFiles := make([]string, 0, len(files))
 	for i := range files {
 		sortedFiles = append(sortedFiles, i)
 	}
 	sort.Strings(sortedFiles)
-	mu := sync.Mutex{}
 	processSinglePepXML := func(idx int, i string) {
 		var p PepXML
 		p.DecoyTag = decoyTag
@@ -369,13 +385,7 @@ func ReadPepXMLInput(xmlFile, decoyTag, temp string, models bool) (PepIDListPtrs
 		}
 
 		pepIdentList[idx] = p.PeptideIdentification
-		mu.Lock()
-		for _, k := range p.Modifications.Index {
-			if _, ok := modsIndex[k.Index]; !ok {
-				modsIndex[k.Index] = k
-			}
-		}
-		mu.Unlock()
+		fileMods[idx] = p.Modifications.Index
 		if idx == 0 {
 			searchEngine = p.SearchEngine
 		}
@@ -393,6 +403,9 @@ func ReadPepXMLInput(xmlFile, decoyTag, temp string, models bool) (PepIDListPtrs
 		}(idx, i)
 	}
 	wg.Wait()
+
+	modsIndex := mergeModifications(fileMods)
+
 	// create a "fake" global pepXML comprising all data
 	var pepXML PepXML4Serialiazation
 	pepXML.DecoyTag = decoyTag
@@ -413,6 +426,24 @@ func ReadPepXMLInput(xmlFile, decoyTag, temp string, models bool) (PepIDListPtrs
 	pepXML.Serialize()
 
 	return pepXML.PeptideIdentification, searchEngine
+}
+
+// mergeModifications combines the modifications declared by each pepXML file, given in file
+// order. When two files declare the same modification, the earlier file's definition is kept,
+// whichever file finished parsing first.
+func mergeModifications(fileMods []map[string]mod.Modification) map[string]mod.Modification {
+
+	merged := make(map[string]mod.Modification)
+
+	for _, mods := range fileMods {
+		for _, k := range mods {
+			if _, ok := merged[k.Index]; !ok {
+				merged[k.Index] = k
+			}
+		}
+	}
+
+	return merged
 }
 
 func processSpectrumQuery(sq spc.SpectrumQuery, declared declaredModifications, decoyTag, FileName string) PeptideIdentification {
@@ -589,57 +620,38 @@ func (p *PepXML4Serialiazation) PromoteProteinIDs() {
 
 		if len(list) > 0 {
 
-			var prevAA string
-			var nextAA string
-
 			// if a Uniprot database is used we give preference to SwissProt proteins
-			if isUniProt {
-				for k, v := range list {
+			alt = promotedProtein(list, isUniProt)
+			pna := strings.Split(list[alt], "#")
 
-					pna := strings.Split(v, "#")
+			// add the replaces current to the list
+			p.PeptideIdentification[i].AlternativeProteins[current] = string(p.PeptideIdentification[i].PrevAA) + "#" + string(p.PeptideIdentification[i].NextAA)
 
-					if strings.HasPrefix(k, "sp|") {
-						alt = k
-						prevAA = pna[0]
-						nextAA = pna[1]
-						break
-					} else {
-						alt = k
-						prevAA = pna[0]
-						nextAA = pna[1]
-					}
-				}
-
-				// add the replaces current to the list
-				p.PeptideIdentification[i].AlternativeProteins[current] = string(p.PeptideIdentification[i].PrevAA) + "#" + string(p.PeptideIdentification[i].NextAA)
-
-				p.PeptideIdentification[i].Protein = alt
-				p.PeptideIdentification[i].PrevAA = []byte(prevAA)
-				p.PeptideIdentification[i].NextAA = []byte(nextAA)
-
-			} else {
-				for k, v := range list {
-
-					pna := strings.Split(v, "#")
-
-					alt = k
-					prevAA = pna[0]
-					nextAA = pna[1]
-					break
-				}
-
-				// add the replaces current to the list
-				p.PeptideIdentification[i].AlternativeProteins[current] = string(p.PeptideIdentification[i].PrevAA) + "#" + string(p.PeptideIdentification[i].NextAA)
-
-				p.PeptideIdentification[i].Protein = alt
-				p.PeptideIdentification[i].PrevAA = []byte(prevAA)
-				p.PeptideIdentification[i].NextAA = []byte(nextAA)
-
-			}
-
+			p.PeptideIdentification[i].Protein = alt
+			p.PeptideIdentification[i].PrevAA = []byte(pna[0])
+			p.PeptideIdentification[i].NextAA = []byte(pna[1])
 		}
 	}
 
+}
+
+// promotedProtein picks the target protein that takes the place of a decoy: the first
+// SwissProt ("sp|") entry when preferSwissProt is set and there is one, otherwise the
+// first target. The names are taken in sorted order, so the pick does not change from
+// run to run when several targets qualify.
+func promotedProtein(targets map[string]string, preferSwissProt bool) string {
+
+	names := uti.SortedKeys(targets)
+
+	if preferSwissProt {
+		for _, name := range names {
+			if strings.HasPrefix(name, "sp|") {
+				return name
+			}
+		}
+	}
+
+	return names[0]
 }
 
 // ReportModels creates PNG images using the PeptideProphet TD score distribution

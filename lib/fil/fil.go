@@ -858,7 +858,8 @@ func proteinProfile(p id.ProtXML) (t, d int) {
 func extractPSMfromPepXML(filter string, peplist id.PepIDList, pro id.ProtIDList) id.PepIDListPtrs {
 
 	var protmap = make(map[string]struct{})
-	var filterMap = make(map[id.SpectrumType]*id.PeptideIdentification)
+	// the index in peplist of the PSM kept for each spectrum; a later match replaces an earlier one
+	var selected = make(map[id.SpectrumType]int)
 	var output id.PepIDListPtrs
 
 	if filter == "sequential" {
@@ -877,14 +878,14 @@ func extractPSMfromPepXML(filter string, peplist id.PepIDList, pro id.ProtIDList
 
 			_, ok := protmap[key]
 			if ok {
-				filterMap[i.SpectrumFileName()] = &peplist[idx]
+				selected[i.SpectrumFileName()] = idx
 			} else {
 
 				for j := range i.AlternativeProteins {
 					key := fmt.Sprintf("%s#%s", j, i.Peptide)
 					_, ap := protmap[key]
 					if ap {
-						filterMap[i.SpectrumFileName()] = &peplist[idx]
+						selected[i.SpectrumFileName()] = idx
 					}
 				}
 
@@ -902,12 +903,12 @@ func extractPSMfromPepXML(filter string, peplist id.PepIDList, pro id.ProtIDList
 		for idx, i := range peplist {
 			_, ok := protmap[string(i.Protein)]
 			if ok {
-				filterMap[i.SpectrumFileName()] = &peplist[idx]
+				selected[i.SpectrumFileName()] = idx
 			} else {
 				for j := range i.AlternativeProteins {
 					_, ap := protmap[j]
 					if ap {
-						filterMap[i.SpectrumFileName()] = &peplist[idx]
+						selected[i.SpectrumFileName()] = idx
 					}
 				}
 			}
@@ -915,8 +916,17 @@ func extractPSMfromPepXML(filter string, peplist id.PepIDList, pro id.ProtIDList
 
 	}
 
-	for _, v := range filterMap {
-		output = append(output, v)
+	// return the kept PSMs in peplist order; the order of a map range changes from run to run,
+	// and it decides which of several tied PSMs later represents a peptide or an ion
+	kept := make([]int, 0, len(selected))
+	for _, idx := range selected {
+		kept = append(kept, idx)
+	}
+	sort.Ints(kept)
+
+	output = make(id.PepIDListPtrs, 0, len(kept))
+	for _, idx := range kept {
+		output = append(output, &peplist[idx])
 	}
 
 	return output
