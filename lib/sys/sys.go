@@ -240,6 +240,7 @@ func FilePermission() os.FileMode {
 }
 
 func Serialize(v interface{}, filename string) {
+	SortMapKeys(v)
 	output, e := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, FilePermission())
 	if e != nil {
 		msg.WriteFile(e, "error")
@@ -263,6 +264,7 @@ func Serialize(v interface{}, filename string) {
 }
 
 func Restore(v interface{}, filename string, silent bool) {
+	SortMapKeys(v)
 	input, e := os.Open(filename)
 	if e != nil && silent {
 		return

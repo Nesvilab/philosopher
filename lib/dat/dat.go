@@ -130,6 +130,7 @@ const fastaChunkSize = 1 << 14
 
 // ProcessDB_and_serialize determines the type of sequence and sends it to the appropriate parsing function
 func (d *Base) ProcessDBAndSerialize(filename, decoyTag string, verbose bool) {
+	sys.SortMapKeys(d)
 	nproc := runtime.GOMAXPROCS(0)
 	entriesChunk := make(chan []fas.FastaEntry, nproc)
 	var wg sync.WaitGroup
@@ -522,6 +523,7 @@ func (d *Base) Save(home, temp, ids, tag string, isRev, hasIso, noD, Crap bool) 
 
 // Serialize saves to disk a msgpack version of the database data structure
 func (d *Base) Serialize() {
+	sys.SortMapKeys(d)
 	output, e := os.OpenFile(sys.DBBin(), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, sys.FilePermission())
 	defer func(output *os.File) {
 		err := output.Close()
@@ -559,6 +561,7 @@ func (d *Base) Restore() {
 }
 
 func (d *Base) restoreImpl(filename string) {
+	sys.SortMapKeys(d)
 	input, e := os.Open(filename)
 	if e != nil {
 		msg.ReadFile(e, "error")

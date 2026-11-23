@@ -491,6 +491,7 @@ func CleanTemp(dir string) {
 // Serialize converts the whole structure to a gob file
 func (d *Data) Serialize() {
 
+	sys.SortMapKeys(d)
 	b, e := msgpack.Marshal(&d)
 	if e != nil {
 		msg.MarshalFile(e, "error")
@@ -508,6 +509,7 @@ func (d *Data) Restore(f string) {
 
 	b, e1 := os.ReadFile(f)
 
+	sys.SortMapKeys(d)
 	e2 := msgpack.Unmarshal(b, &d)
 
 	if e1 != nil && e2 != nil {

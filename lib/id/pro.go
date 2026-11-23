@@ -312,6 +312,7 @@ func (p *ProtXML) MarkUniquePeptides(w float64) {
 // Serialize converts the whle structure to a gob file
 func (p *ProtXML) Serialize() {
 
+	sys.SortMapKeys(p)
 	b, e := msgpack.Marshal(&p)
 	if e != nil {
 		msg.MarshalFile(e, "fatal")
@@ -331,6 +332,7 @@ func (p *ProtXML) Restore() {
 		msg.ReadFile(e, "fatal")
 	}
 
+	sys.SortMapKeys(p)
 	e = msgpack.Unmarshal(b, &p)
 	if e != nil {
 		msg.DecodeMsgPck(e, "fatal")

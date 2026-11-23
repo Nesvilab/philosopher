@@ -54,6 +54,7 @@ func Init(version, build, temp string) {
 
 	b, _ := os.ReadFile(sys.Meta())
 
+	sys.SortMapKeys(&m)
 	msgpack.Unmarshal(b, &m)
 
 	if len(m.UUID) > 1 && len(m.Home) > 1 {
