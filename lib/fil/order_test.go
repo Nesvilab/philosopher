@@ -142,3 +142,55 @@ func TestPepXMLFDRFilter_SameOrderEveryRun(t *testing.T) {
 		}
 	}
 }
+
+// A peptide or an ion is scored on its first PSM. Its other PSMs, which tie with it here,
+// carry the same q-value, so a report that reads the q-value from any of them prints it.
+func TestPepXMLFDRFilter_GroupQvalueOnEveryPSM(t *testing.T) {
+
+	for _, level := range []string{"Peptide", "Ion"} {
+		t.Run(level, func(t *testing.T) {
+
+			input := make(map[string]id.PepIDListPtrs)
+			add := func(peptide, protein string, prob float64, psms int) {
+				for s := range psms {
+					input[peptide] = append(input[peptide], &id.PeptideIdentification{
+						Spectrum:           fmt.Sprintf("run.%s.%d.2", peptide, s),
+						SpectrumFile:       "run",
+						Peptide:            peptide,
+						Protein:            protein,
+						AssumedCharge:      2,
+						CalcNeutralPepMass: 1000,
+						Probability:        prob,
+					})
+				}
+			}
+			// decoys above every target give the targets a q-value above 0
+			for i := range 5 {
+				add(fmt.Sprintf("DECOY%dK", i), "rev_sp|D1|D_HUMAN", 0.99, 1)
+			}
+			for i := range 50 {
+				add(fmt.Sprintf("PEPTIDE%dK", i), "sp|P1|A_HUMAN", 0.9-float64(i)*0.001, 3)
+			}
+
+			PepXMLFDRFilter(input, 0.5, level, "rev_", "")
+
+			qvalue := func(psm *id.PeptideIdentification) float64 {
+				if level == "Peptide" {
+					return psm.PeptideQvalue
+				}
+				return psm.IonQvalue
+			}
+			for peptide, group := range input {
+				want := qvalue(group[0])
+				if peptide == "PEPTIDE0K" && want <= 0 {
+					t.Fatalf("%s q-value %g, want above 0", peptide, want)
+				}
+				for i, psm := range group {
+					if got := qvalue(psm); got != want {
+						t.Errorf("%s PSM %d q-value %g, want %g like its first PSM", peptide, i, got, want)
+					}
+				}
+			}
+		})
+	}
+}

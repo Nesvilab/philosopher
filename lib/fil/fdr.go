@@ -57,6 +57,21 @@ func PepXMLFDRFilter(input map[string]id.PepIDListPtrs, targetFDR float64, level
 		// compute pepID qvalues using Probability and add them to the list, the resulting list is sorted by Probability in descending order
 		computePepIDQvalue(list, level, decoyTag)
 
+		// a peptide or an ion is scored on its first PSM only. Its other PSMs take the same
+		// q-value: the reports read it from the best PSM they find, which on a tie in
+		// Probability can be any of them, and they held 0 or a q-value from an earlier pass
+		for _, k := range keys {
+			group := input[k]
+			for _, psm := range group[1:] {
+				switch {
+				case strings.EqualFold(level, "Peptide"):
+					psm.PeptideQvalue = group[0].PeptideQvalue
+				case strings.EqualFold(level, "Ion"):
+					psm.IonQvalue = group[0].IonQvalue
+				}
+			}
+		}
+
 		// determine the minimal Probability that satisfying the FDR threshold
 		limit := (len(list) - 1)
 
