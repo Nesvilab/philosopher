@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Nesvilab/philosopher/lib/id"
+	"github.com/Nesvilab/philosopher/lib/rep"
 )
 
 // In sequential filtering, a PSM or an ion is kept only if its peptide passes the peptide FDR.
@@ -43,15 +44,16 @@ func TestSequentialFDRControl_PeptideGate(t *testing.T) {
 		decoyPeptides = append(decoyPeptides, peptide)
 		add(peptide, "rev_sp|P1|A_HUMAN", 2, 0.9)
 	}
-	// a peptide below the decoys: 3/201 PSMs and 3/61 ions pass a 5% FDR, 3/21 peptides do not
-	add("WEAKPEPK", "sp|P1|A_HUMAN", 2, 0.8)
-	targetPeptides = append(targetPeptides, "WEAKPEPK")
+	// a peptide below the decoys: 3/201 PSMs and 3/61 ions pass a 5% FDR, 3/21 peptides do not.
+	// It is the only peptide of protein P2
+	add("WEAKPEPK", "sp|P2|B_HUMAN", 2, 0.8)
 	// the lowest entry, which the threshold never reaches
 	add("KEDITPEPZZR", "rev_sp|P1|A_HUMAN", 2, 0.1)
 	decoyPeptides = append(decoyPeptides, "KEDITPEPZZR")
 
 	pro := id.ProtIDList{
 		{ProteinName: "sp|P1|A_HUMAN", UniqueStrippedPeptides: targetPeptides},
+		{ProteinName: "sp|P2|B_HUMAN", UniqueStrippedPeptides: []string{"WEAKPEPK"}},
 		{ProteinName: "rev_sp|P1|A_HUMAN", UniqueStrippedPeptides: decoyPeptides},
 	}
 
@@ -129,5 +131,30 @@ func TestSequentialFDRControl_PeptideGate(t *testing.T) {
 		if peptides(level.got)["WEAKPEPK"] {
 			t.Errorf("%s: WEAKPEPK kept", level.name)
 		}
+	}
+
+	// protein.tsv follows psm.tsv, as it does without the gate: the spectral counts are those of
+	// the gated PSMs, and a protein left with no PSM, here P2, is not reported
+	proteinReport := func(list id.PepIDList) map[string]int {
+		var e rep.Evidence
+		e.AssemblePSMReport(list, "rev_")
+		e.Proteins = rep.ProteinEvidenceList{{PartHeader: "sp|P1|A_HUMAN"}, {PartHeader: "sp|P2|B_HUMAN"}}
+		e.SyncPSMToProteins("rev_")
+		e = e.RemoveNonRazorProteinsNotPresentInPsms("rev_")
+		spc := make(map[string]int)
+		for _, p := range e.Proteins {
+			spc[p.PartHeader] = p.TotalSpC
+		}
+		return spc
+	}
+	ungated := make(id.PepIDList, len(wantPSM))
+	for i := range wantPSM {
+		ungated[i] = *wantPSM[i]
+	}
+	if got, want := fmt.Sprint(proteinReport(ungated)), fmt.Sprint(map[string]int{"sp|P1|A_HUMAN": 200, "sp|P2|B_HUMAN": 1}); got != want {
+		t.Errorf("proteins without the gate %s, want %s", got, want)
+	}
+	if got, want := fmt.Sprint(proteinReport(gotPSM)), fmt.Sprint(map[string]int{"sp|P1|A_HUMAN": 200}); got != want {
+		t.Errorf("proteins with the gate %s, want %s", got, want)
 	}
 }
