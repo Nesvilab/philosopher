@@ -742,16 +742,51 @@ func sequentialFDRControl(pep id.PepIDList, pro id.ProtIDList, psm, psmT, peptid
 		"ions":     len(uniqIons),
 	}).Info("Applying sequential FDR estimation")
 
+	filteredPSM, _ := PepXMLFDRFilter(uniqPsms, psm, "PSM", decoyTag, "", 0)
+	filteredPeptides, _ := PepXMLFDRFilter(uniqPeps, peptide, "Peptide", decoyTag, "", peptideT)
+	filteredIons, _ := PepXMLFDRFilter(uniqIons, ion, "Ion", decoyTag, "", ionT)
+
+	// a PSM or an ion is reported only if its peptide passed the peptide FDR above
+	filteredPSM, filteredIons = gateByPeptides(filteredPSM, filteredIons, filteredPeptides)
+
 	wg := sync.WaitGroup{}
 	wg.Add(3)
-	filteredPSM, _ := PepXMLFDRFilter(uniqPsms, psm, "PSM", decoyTag, "", 0)
 	go func() { defer wg.Done(); filteredPSM.Serialize("psm") }()
-	filteredPeptides, _ := PepXMLFDRFilter(uniqPeps, peptide, "Peptide", decoyTag, "", peptideT)
 	go func() { defer wg.Done(); filteredPeptides.Serialize("pep") }()
-	filteredIons, _ := PepXMLFDRFilter(uniqIons, ion, "Ion", decoyTag, "", ionT)
 	go func() { defer wg.Done(); filteredIons.Serialize("ion") }()
 	wg.Wait()
 
+}
+
+// gateByPeptides keeps the PSMs and the ions whose peptide, the stripped sequence of the
+// pepXML, is one of peptides. The FDR thresholds of the PSMs and the ions are computed before
+// this gate, which only removes entries from their lists
+func gateByPeptides(psms, ions, peptides id.PepIDListPtrs) (id.PepIDListPtrs, id.PepIDListPtrs) {
+
+	passed := make(map[string]struct{}, len(peptides))
+	for _, i := range peptides {
+		passed[i.Peptide] = struct{}{}
+	}
+
+	keep := func(list id.PepIDListPtrs) (id.PepIDListPtrs, int) {
+		kept := make(id.PepIDListPtrs, 0, len(list))
+		for _, i := range list {
+			if _, ok := passed[i.Peptide]; ok {
+				kept = append(kept, i)
+			}
+		}
+		return kept, len(list) - len(kept)
+	}
+
+	keptPSMs, removedPSMs := keep(psms)
+	keptIons, removedIons := keep(ions)
+
+	logrus.WithFields(logrus.Fields{
+		"psms": removedPSMs,
+		"ions": removedIons,
+	}).Info("Removed PSMs and ions whose peptide did not pass the peptide FDR")
+
+	return keptPSMs, keptIons
 }
 
 // twoDFDRFilter estimates FDR levels by applying a second filter by regenerating

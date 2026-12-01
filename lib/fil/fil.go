@@ -8,6 +8,7 @@ import (
 	"github.com/Nesvilab/philosopher/lib/inf"
 	"github.com/Nesvilab/philosopher/lib/met"
 	"github.com/Nesvilab/philosopher/lib/mod"
+	"github.com/Nesvilab/philosopher/lib/msg"
 	"github.com/Nesvilab/philosopher/lib/rep"
 	"github.com/Nesvilab/philosopher/lib/sys"
 	"github.com/Nesvilab/philosopher/lib/uti"
@@ -82,7 +83,8 @@ func Run(f met.Data) met.Data {
 
 	f.SearchEngine = searchEngine
 
-	psmT, pepT, ionT := processPeptideIdentifications(pepid, f.Filter.Tag, f.Filter.Mods, f.Filter.PsmFDR, f.Filter.PepFDR, f.Filter.IonFDR, f.Filter.Delta, f.Filter.Group)
+	pepTDFile := filepath.Join(f.Home, PeptideTargetDecoyFile)
+	psmT, pepT, ionT := processPeptideIdentifications(pepid, f.Filter.Tag, f.Filter.Mods, f.Filter.PsmFDR, f.Filter.PepFDR, f.Filter.IonFDR, f.Filter.Delta, f.Filter.Group, pepTDFile)
 	_ = psmT
 	_ = pepT
 	_ = ionT
@@ -236,8 +238,9 @@ func Run(f met.Data) met.Data {
 	return f
 }
 
-// processPeptideIdentifications reads and process pepXML
-func processPeptideIdentifications(p id.PepIDListPtrs, decoyTag, mods string, psm, peptide, ion float64, delta, class bool) (float64, float64, float64) {
+// processPeptideIdentifications reads and process pepXML. It writes the peptides of the
+// peptide-level FDR, targets and decoys, to pepTDFile
+func processPeptideIdentifications(p id.PepIDListPtrs, decoyTag, mods string, psm, peptide, ion float64, delta, class bool, pepTDFile string) (float64, float64, float64) {
 
 	// report charge profile
 	var t, d int
@@ -299,6 +302,17 @@ func processPeptideIdentifications(p id.PepIDListPtrs, decoyTag, mods string, ps
 	filteredIons, ionThreshold := PepXMLFDRFilter(uniqIons, ion, "Ion", decoyTag, "")
 	go func() { defer wg.Done(); filteredIons.Serialize("ion") }()
 	wg.Wait()
+
+	// every peptide the peptide FDR above counted, each with the PSM it was scored on, for
+	// IonQuant to compute a peptide FDR across experiments
+	targets, decoys, err := writePeptideTargetDecoy(uniqPeps, decoyTag, pepTDFile)
+	if err != nil {
+		msg.WriteFile(fmt.Errorf("cannot write %s: %w", pepTDFile, err), "error")
+	}
+	logrus.WithFields(logrus.Fields{
+		"target": targets,
+		"decoy":  decoys,
+	}).Info("Peptide target-decoy list written to ", pepTDFile)
 
 	// sug-group FDR filtering
 	if len(mods) > 0 {
