@@ -71,6 +71,7 @@ func (evi *Evidence) AssemblePSMReport(pep id.PepIDList, decoyTag string) {
 		p.Modifications = i.Modifications
 		p.MSFraggerLoc = i.MSFragerLoc
 		p.Class = i.Class
+		p.ProteinEvidence = i.ProteinEvidence
 
 		if i.UncalibratedPrecursorNeutralMass > 0 {
 			p.PrecursorNeutralMass = float64(i.PrecursorNeutralMass)
@@ -293,7 +294,7 @@ func (evi PSMEvidenceList) PSMReport(workspace, brand, decoyTag string, channels
 		header += "\tIs In-Source Fragmented Peptide\tParent Peptide"
 	}
 
-	header += "\tIs Unique\tProtein\tProtein ID\tEntry Name\tGene\tProtein Description\tMapped Genes\tMapped Proteins"
+	header += "\tIs Unique\tProtein\tProtein ID\tEntry Name\tGene\tProtein Description\tProtein Evidence Class\tMapped Genes\tMapped Proteins"
 
 	var headerIndex int
 	for i := range printSet {
@@ -727,7 +728,7 @@ func (evi PSMEvidenceList) PSMReport(workspace, brand, decoyTag string, channels
 			)
 		}
 
-		line = fmt.Sprintf("%s\t%t\t%s\t%s\t%s\t%s\t%s\t%s\t%s",
+		line = fmt.Sprintf("%s\t%t\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s",
 			line,
 			i.IsUnique,
 			i.Protein,
@@ -735,6 +736,7 @@ func (evi PSMEvidenceList) PSMReport(workspace, brand, decoyTag string, channels
 			i.EntryName,
 			i.GeneName,
 			i.ProteinDescription,
+			id.ProteinEvidenceLabel(i.ProteinEvidence),
 			strings.Join(mappedGenes, ", "),
 			strings.Join(mappedProteins, ", "),
 		)

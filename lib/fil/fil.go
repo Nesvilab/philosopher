@@ -83,11 +83,24 @@ func Run(f met.Data) met.Data {
 
 	f.SearchEngine = searchEngine
 
+	groupVars, groupErr := ParseGroupVariables(f.Filter.Group)
+	if groupErr != nil {
+		msg.Custom(groupErr, "error")
+	}
+	grouped := len(groupVars) > 0
+
+	// the Protein Evidence class goes on every PSM, for the reports to show, whether or not
+	// the group FDR filtering stratifies on it
+	AssignProteinEvidence(pepid, ProteinEvidenceMap(dbBin))
+
+	if grouped {
+		logrus.Info("Stratifying the FDR filtering by ", strings.Join(groupVars, ", "))
+		AssignGroups(pepid, groupVars, f.Filter.Mods)
+	}
+
 	pepTDFile := filepath.Join(f.Home, PeptideTargetDecoyFile)
-	psmT, pepT, ionT := processPeptideIdentifications(pepid, f.Filter.Tag, f.Filter.Mods, f.Filter.PsmFDR, f.Filter.PepFDR, f.Filter.IonFDR, f.Filter.Delta, f.Filter.Group, pepTDFile)
-	_ = psmT
-	_ = pepT
-	_ = ionT
+	thresholds := processPeptideIdentifications(pepid, f.Filter.Tag, f.Filter.PsmFDR, f.Filter.PepFDR, f.Filter.IonFDR, grouped, pepTDFile)
+
 	if _, err := os.Stat(sys.ProBin()); err == nil {
 
 		pro.Restore()
@@ -128,14 +141,14 @@ func Run(f met.Data) met.Data {
 		// sequential analysis
 		// filtered psm list and filtered prot list
 		pep.Restore("psm")
-		sequentialFDRControl(pep, pro, f.Filter.PsmFDR, psmT, f.Filter.PepFDR, pepT, f.Filter.IonFDR, ionT, f.Filter.Tag)
+		sequentialFDRControl(pep, pro, f.Filter.PsmFDR, f.Filter.PepFDR, f.Filter.IonFDR, thresholds, grouped, f.Filter.Tag)
 		pep = nil
 
 	} else if f.Filter.TwoD {
 
 		// two-dimensional analysis
 		// complete pep list and filtered mirror-image prot list
-		twoDFDRFilter(pepxml.PeptideIdentification, pro, f.Filter.PsmFDR, f.Filter.PepFDR, f.Filter.IonFDR, f.Filter.Tag)
+		twoDFDRFilter(pepxml.PeptideIdentification, pro, f.Filter.PsmFDR, f.Filter.PepFDR, f.Filter.IonFDR, grouped, f.Filter.Tag)
 
 	}
 
@@ -239,8 +252,10 @@ func Run(f met.Data) met.Data {
 }
 
 // processPeptideIdentifications reads and process pepXML. It writes the peptides of the
-// peptide-level FDR, targets and decoys, to pepTDFile
-func processPeptideIdentifications(p id.PepIDListPtrs, decoyTag, mods string, psm, peptide, ion float64, delta, class bool, pepTDFile string) (float64, float64, float64) {
+// peptide-level FDR, targets and decoys, to pepTDFile. With grouped it filters each group
+// AssignGroups labelled on its own, and it returns the probability threshold every group
+// converged to at each level.
+func processPeptideIdentifications(p id.PepIDListPtrs, decoyTag string, psm, peptide, ion float64, grouped bool, pepTDFile string) groupThresholds {
 
 	// report charge profile
 	var t, d int
@@ -291,15 +306,34 @@ func processPeptideIdentifications(p id.PepIDListPtrs, decoyTag, mods string, ps
 		"ions":     len(uniqIons),
 	}).Info("Database search results")
 
-	filteredPSM, psmThreshold := PepXMLFDRFilter(uniqPsms, psm, "PSM", decoyTag, "")
+	var thresholds groupThresholds
+	var filteredPSM, filteredPeptides, filteredIons id.PepIDListPtrs
+
+	if grouped {
+
+		filteredPSM, thresholds.psm = filterByGroup(uniqPsms, psm, "PSM", decoyTag, nil)
+		filteredPeptides, thresholds.peptide = filterByGroup(uniqPeps, peptide, "Peptide", decoyTag, nil)
+		filteredIons, thresholds.ion = filterByGroup(uniqIons, ion, "Ion", decoyTag, nil)
+
+	} else {
+
+		var psmThreshold, peptideThreshold, ionThreshold float64
+
+		filteredPSM, psmThreshold = PepXMLFDRFilter(uniqPsms, psm, "PSM", decoyTag, "")
+		filteredPeptides, peptideThreshold = PepXMLFDRFilter(uniqPeps, peptide, "Peptide", decoyTag, "")
+		filteredIons, ionThreshold = PepXMLFDRFilter(uniqIons, ion, "Ion", decoyTag, "")
+
+		thresholds.psm = map[string]float64{"": psmThreshold}
+		thresholds.peptide = map[string]float64{"": peptideThreshold}
+		thresholds.ion = map[string]float64{"": ionThreshold}
+	}
+
+	// the entries are serialized only once every level has been filtered: the three lists
+	// share their entries, and a filter writes the q-value of its level on them
 	wg := sync.WaitGroup{}
 	wg.Add(3)
 	go func() { defer wg.Done(); filteredPSM.Serialize("psm") }()
-
-	filteredPeptides, peptideThreshold := PepXMLFDRFilter(uniqPeps, peptide, "Peptide", decoyTag, "")
 	go func() { defer wg.Done(); filteredPeptides.Serialize("pep") }()
-
-	filteredIons, ionThreshold := PepXMLFDRFilter(uniqIons, ion, "Ion", decoyTag, "")
 	go func() { defer wg.Done(); filteredIons.Serialize("ion") }()
 	wg.Wait()
 
@@ -314,223 +348,7 @@ func processPeptideIdentifications(p id.PepIDListPtrs, decoyTag, mods string, ps
 		"decoy":  decoys,
 	}).Info("Peptide target-decoy list written to ", pepTDFile)
 
-	// sug-group FDR filtering
-	if len(mods) > 0 {
-		ptmBasedPSMFiltering(uniqPsms, psm, decoyTag, mods)
-	}
-
-	if delta {
-		deltaMassBasedPSMFiltering(uniqPsms, psm, decoyTag)
-	}
-
-	if class {
-		classBasedFiltering(uniqPsms, psm, "PSM", decoyTag)
-		classBasedFiltering(uniqPeps, peptide, "Peptide", decoyTag)
-		classBasedFiltering(uniqIons, ion, "Ion", decoyTag)
-	}
-
-	return psmThreshold, peptideThreshold, ionThreshold
-}
-
-// classBasedFiltering applies FDR filtering on PSMs/peptides/ions based on the class
-func classBasedFiltering(input map[string]id.PepIDListPtrs, targetFDR float64, level, decoyTag string) {
-
-	var syncDataType string
-	switch level {
-	case "PSM":
-		logrus.Info("Separating PSMs based on group")
-		syncDataType = "psm"
-	case "Peptide":
-		logrus.Info("Separating peptides based on group")
-		syncDataType = "pep"
-	case "Ion":
-		logrus.Info("Separating ions based on group")
-		syncDataType = "ion"
-	default:
-		logrus.Error("The specified level is not supported. Exiting...")
-		os.Exit(1)
-	}
-
-	var classes []string
-	classMap := make(map[string][]id.PepIDListPtrs)
-
-	for _, v := range input {
-		classMap[v[0].Class] = append(classMap[v[0].Class], v)
-	}
-
-	uniqueKeys := make(map[string]bool)
-	for key := range classMap {
-		if !uniqueKeys[key] {
-			uniqueKeys[key] = true
-			classes = append(classes, key)
-		}
-	}
-
-	sort.Strings(classes)
-
-	var combinedFiltered id.PepIDListPtrs
-
-	for i := 0; i < len(classes); i++ {
-
-		currGrpIDList := make(map[string]id.PepIDListPtrs)
-
-		for _, v := range classMap[classes[i]] {
-			var entryKey string
-			switch level {
-			case "PSM":
-				entryKey = v[0].Spectrum
-			case "Peptide":
-				entryKey = v[0].Peptide
-			case "Ion":
-				entryKey = fmt.Sprintf("%s#%d#%.4f", v[0].Peptide, v[0].AssumedCharge, v[0].CalcNeutralPepMass)
-			}
-
-			if exist, ok := currGrpIDList[entryKey]; ok {
-				// For DDA+ and DIA searches, a spectrum may have multiple peptide hits in rank1, rank2, ... pep.xml file, add all to the value list.
-				// key already exists, then append to existing slice
-				currGrpIDList[entryKey] = append(exist, v...)
-			} else {
-				// spectrum key does not exist then create new entry
-				currGrpIDList[entryKey] = v
-			}
-		}
-
-		logrus.Info("Filtering group ", classes[i])
-		filteredGrpIDList, _ := PepXMLFDRFilter(currGrpIDList, targetFDR, level, decoyTag, "")
-
-		combinedFiltered = append(combinedFiltered, filteredGrpIDList...)
-
-	}
-
-	combinedFiltered.Serialize(syncDataType)
-}
-
-func deltaMassBasedPSMFiltering(uniqPsms map[string]id.PepIDListPtrs, targetFDR float64, decoyTag string) {
-
-	logrus.Info("Separating PSMs based on the delta mass profile")
-
-	// unmodified: delta mass < 1000
-	unModPSMs := make(map[string]id.PepIDListPtrs)
-
-	// common: only the most common PTMs; > 1000 & < 100000
-	commonModPSMs := make(map[string]id.PepIDListPtrs)
-
-	// glyco: all the remaining PTMs including glyco
-	glycoModPSMs := make(map[string]id.PepIDListPtrs)
-
-	for k, v := range uniqPsms {
-
-		var glyco, common bool
-		if v[0].Massdiff > 145 {
-			glyco = true
-		} else if v[0].Massdiff >= 3.5 && v[0].Massdiff <= 145 {
-			common = true
-		}
-
-		if glyco && !common {
-			glycoModPSMs[k] = v
-		} else if !glyco && common {
-			commonModPSMs[k] = v
-		} else {
-			unModPSMs[k] = v
-		}
-
-	}
-
-	logrus.Info("Filtering unmodified PSMs")
-	filteredUnmodPSM, _ := PepXMLFDRFilter(unModPSMs, targetFDR, "PSM", decoyTag, "")
-
-	logrus.Info("Filtering commonly modified PSMs")
-	filteredDefinedPSM, _ := PepXMLFDRFilter(commonModPSMs, targetFDR, "PSM", decoyTag, "")
-
-	logrus.Info("Filtering glyco-modified PSMs")
-	filteredAllPSM, _ := PepXMLFDRFilter(glycoModPSMs, targetFDR, "PSM", decoyTag, "")
-
-	var combinedFiltered id.PepIDListPtrs
-
-	combinedFiltered = append(combinedFiltered, filteredUnmodPSM...)
-
-	combinedFiltered = append(combinedFiltered, filteredDefinedPSM...)
-
-	combinedFiltered = append(combinedFiltered, filteredAllPSM...)
-
-	combinedFiltered.Serialize("psm")
-
-}
-
-func ptmBasedPSMFiltering(uniqPsms map[string]id.PepIDListPtrs, targetFDR float64, decoyTag, mods string) {
-
-	logrus.Info("Separating PSMs based on the modification profile")
-
-	// unmodified: no ptms
-	unModPSMs := make(map[string]id.PepIDListPtrs)
-
-	// defined: only the ptms defined, nothing else
-	definedModPSMs := make(map[string]id.PepIDListPtrs)
-
-	// other: one or more ptms that might include the combination of the defined + something else
-	restModPSMs := make(map[string]id.PepIDListPtrs)
-
-	modsMap := make(map[string]string)
-
-	modsList := strings.Split(mods, ",")
-	for _, i := range modsList {
-		m := strings.Split(i, ":")
-		modsMap[i] = m[0]
-	}
-
-	for k, v := range uniqPsms {
-
-		var other, defined bool
-
-		for _, i := range v[0].Modifications.IndexSlice {
-
-			if i.Variable {
-
-				var m string
-				if i.AminoAcid == "N-term" {
-					m = fmt.Sprintf("%s:%.4f", "n", i.MassDiff)
-				} else {
-					m = fmt.Sprintf("%s:%.4f", i.AminoAcid, i.MassDiff)
-				}
-				_, ok := modsMap[m]
-				if ok {
-					defined = true
-				} else {
-					other = true
-				}
-
-			}
-		}
-
-		if defined && !other {
-			definedModPSMs[k] = v
-		} else if other {
-			restModPSMs[k] = v
-		} else {
-			unModPSMs[k] = v
-		}
-
-	}
-	logrus.Info("Filtering unmodified and fixed-mod-only PSMs")
-	filteredUnmodPSM, _ := PepXMLFDRFilter(unModPSMs, targetFDR, "PSM", decoyTag, "")
-
-	logrus.Info("Filtering defined modified PSMs")
-	filteredDefinedPSM, _ := PepXMLFDRFilter(definedModPSMs, targetFDR, "PSM", decoyTag, "")
-
-	logrus.Info("Filtering all other PSMs")
-	filteredAllPSM, _ := PepXMLFDRFilter(restModPSMs, targetFDR, "PSM", decoyTag, "X")
-
-	var combinedFiltered id.PepIDListPtrs
-
-	combinedFiltered = append(combinedFiltered, filteredUnmodPSM...)
-
-	combinedFiltered = append(combinedFiltered, filteredDefinedPSM...)
-
-	combinedFiltered = append(combinedFiltered, filteredAllPSM...)
-
-	combinedFiltered.Serialize("psm")
-
+	return thresholds
 }
 
 // chargeProfile ...

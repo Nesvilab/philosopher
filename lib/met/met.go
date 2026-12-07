@@ -344,6 +344,7 @@ type Filter struct {
 	Pox       string  `yaml:"protxml"`
 	Tag       string  `yaml:"tag"`
 	Mods      string  `yaml:"mods"`
+	Group     string  `yaml:"group"`
 	ProBin    string  `yaml:"probin"`
 	DbBin     string  `yaml:"dbbin"`
 	PsmFDR    float64 `yaml:"psmFDR"`
@@ -359,9 +360,7 @@ type Filter struct {
 	Seq       bool    `yaml:"sequential"`
 	TwoD      bool    `yaml:"two-dimensional"`
 	Mapmods   bool    `yaml:"mapMods"`
-	Delta     bool    `yaml:"delta"`
 	Inference bool    `yaml:"inference"`
-	Group     bool    `yaml:"group"`
 	MinPepLen int     `yaml:"minPepLen"`
 }
 

@@ -88,6 +88,7 @@ type PeptideIdentification struct {
 	PeptideLength                    uint8
 	CompensationVoltage              string
 	Class                            string
+	ProteinEvidence                  int32
 	AssumedCharge                    uint8
 	HitRank                          uint8
 	NumberOfEnzymaticTermini         uint8
@@ -122,6 +123,22 @@ type PeptideIdentification struct {
 	Qvalue                           float64
 	PeptideQvalue                    float64
 	IonQvalue                        float64
+}
+
+// NoProteinEvidence is the Protein Evidence class of a peptide whose proteins carry no PE=
+// tag on their FASTA header. MSFragger puts those peptides in a group of their own, and so
+// does philosopher. A header reading PE=0 counts as carrying none.
+const NoProteinEvidence int32 = 0
+
+// NoProteinEvidenceLabel is how NoProteinEvidence is written in the reports.
+const NoProteinEvidenceLabel = "NA"
+
+// ProteinEvidenceLabel writes a Protein Evidence class the way the reports show it.
+func ProteinEvidenceLabel(pe int32) string {
+	if pe == NoProteinEvidence {
+		return NoProteinEvidenceLabel
+	}
+	return strconv.Itoa(int(pe))
 }
 
 type PTM struct {

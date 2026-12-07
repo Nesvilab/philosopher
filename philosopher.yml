@@ -257,6 +257,8 @@ FDR Filtering:                                   # Filter
   mapMods: false                                 # map modifications acquired by an open search
   models: false                                  # print model distribution
   sequential: false                              # alternative algorithm that estimates FDR using both filtered PSM and Protein lists
+  group:                                         # comma-separated list of variables to stratify the FDR filtering by: ntt, pe, mods
+  mods:                                          # comma-separated list of <site>:<mass> modifications that 'group: mods' counts as common
 
 Individual Reports:                              # Report
   msstats: false                                 # create an output compatible to MSstats

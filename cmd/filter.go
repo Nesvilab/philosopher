@@ -39,6 +39,10 @@ var filterCmd = &cobra.Command{
 			msg.InputNotFound(errors.New("you must provide a pepXML file or a folder with one or more files, Run 'philosopher filter --help' for more information"), "fatal")
 		}
 
+		if _, e := fil.ParseGroupVariables(m.Filter.Group); e != nil {
+			msg.Custom(e, "error")
+		}
+
 		if len(m.Filter.Pox) == 0 && m.Filter.Razor {
 			msg.Custom(errors.New("razor option will be ignored because there is no protein inference data"), "warning")
 			m.Filter.Razor = false
@@ -64,7 +68,7 @@ func init() {
 		filterCmd.Flags().StringVarP(&m.Filter.Pex, "pepxml", "", "", "pepXML file or directory containing a set of pepXML files")
 		filterCmd.Flags().StringVarP(&m.Filter.Pox, "protxml", "", "", "protXML file path")
 		filterCmd.Flags().StringVarP(&m.Filter.Tag, "tag", "", "rev_", "decoy tag")
-		filterCmd.Flags().StringVarP(&m.Filter.Mods, "mods", "", "", "list of modifications for a stratified FDR filtering")
+		filterCmd.Flags().StringVarP(&m.Filter.Mods, "mods", "", "", "comma-separated list of <site>:<mass> modifications that --group mods counts as common")
 		filterCmd.Flags().StringVarP(&m.Filter.ProBin, "probin", "", "", "set a pre-built protein inference for the filtering")
 		filterCmd.Flags().StringVarP(&m.Filter.DbBin, "dbbin", "", "", "set path to a pre-built db.bin")
 		filterCmd.Flags().Float64VarP(&m.Filter.IonFDR, "ion", "", 0.01, "peptide ion FDR level")
@@ -74,7 +78,6 @@ func init() {
 		filterCmd.Flags().Float64VarP(&m.Filter.PepProb, "pepProb", "", 0.7, "top peptide probability threshold for the FDR filtering")
 		filterCmd.Flags().Float64VarP(&m.Filter.ProtProb, "protProb", "", 0.5, "protein probability threshold for the FDR filtering (not used with the razor algorithm)")
 		filterCmd.Flags().Float64VarP(&m.Filter.Weight, "weight", "", 1, "threshold for defining peptide uniqueness")
-		filterCmd.Flags().BoolVarP(&m.Filter.Delta, "delta", "", false, "applies a stratification to PSMs based on Delta mass profile")
 		filterCmd.Flags().BoolVarP(&m.Filter.Seq, "sequential", "", false, "alternative algorithm that estimates FDR using both filtered PSM and protein lists")
 		filterCmd.Flags().BoolVarP(&m.Filter.TwoD, "2d", "", false, "two-dimensional FDR filtering")
 		filterCmd.Flags().BoolVarP(&m.Filter.Model, "models", "", false, "print model distribution")
@@ -82,9 +85,7 @@ func init() {
 		filterCmd.Flags().BoolVarP(&m.Filter.Picked, "picked", "", false, "apply the picked FDR algorithm before the protein scoring")
 		filterCmd.Flags().BoolVarP(&m.Filter.Mapmods, "mapmods", "", false, "map modifications")
 		filterCmd.Flags().BoolVarP(&m.Filter.Inference, "inference", "", false, "extremely fast and efficient protein inference compatible with 2D and Sequential filters")
-		filterCmd.Flags().BoolVarP(&m.Filter.Group, "group", "", false, "use the group label to filter the data")
-		filterCmd.Flags().MarkHidden("mods")
-		filterCmd.Flags().MarkHidden("delta")
+		filterCmd.Flags().StringVarP(&m.Filter.Group, "group", "", "", "comma-separated list of variables to stratify the FDR filtering by: ntt, pe, mods")
 		filterCmd.Flags().MarkHidden("probin")
 		filterCmd.Flags().MarkHidden("dbbin")
 		filterCmd.Flags().IntVarP(&m.Filter.MinPepLen, "minPepLen", "", 7, "minimum peptide length criterion for protein probability assignment")

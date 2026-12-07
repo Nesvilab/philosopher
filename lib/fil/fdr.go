@@ -17,6 +17,57 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+// groupThresholds holds the probability threshold every group converged to at each of the
+// PSM, peptide and ion levels. Without group FDR there is a single group, the empty label.
+type groupThresholds struct {
+	psm     map[string]float64
+	peptide map[string]float64
+	ion     map[string]float64
+}
+
+// filterByGroup runs the FDR filter once per group, the groups being the labels AssignGroups
+// wrote on the entries, and returns what the groups kept together with the probability
+// threshold each one converged to. A nil bounds leaves the groups unbounded; otherwise a
+// group is filtered no lower than bounds holds for it, zero when it holds none.
+func filterByGroup(input map[string]id.PepIDListPtrs, targetFDR float64, level, decoyTag string, bounds map[string]float64) (id.PepIDListPtrs, map[string]float64) {
+
+	labels, groups := groupsOf(input)
+
+	var combined id.PepIDListPtrs
+	thresholds := make(map[string]float64, len(labels))
+
+	for _, label := range labels {
+
+		logrus.Info("Filtering ", level, " group ", label)
+
+		var filtered id.PepIDListPtrs
+		var threshold float64
+
+		if bounds == nil {
+			filtered, threshold = PepXMLFDRFilter(groups[label], targetFDR, level, decoyTag, "")
+		} else {
+			filtered, threshold = PepXMLFDRFilter(groups[label], targetFDR, level, decoyTag, "", bounds[label])
+		}
+
+		thresholds[label] = threshold
+		combined = append(combined, filtered...)
+	}
+
+	return combined, thresholds
+}
+
+// zeroBounds gives every group of thresholds a lower bound of zero, which is the bound the
+// sequential filter puts on the PSM level.
+func zeroBounds(thresholds map[string]float64) map[string]float64 {
+
+	bounds := make(map[string]float64, len(thresholds))
+	for label := range thresholds {
+		bounds[label] = 0
+	}
+
+	return bounds
+}
+
 // PepXMLFDRFilter processes and calculates the FDR at the PSM, Ion or Peptide level
 // targetProbOpt (optional): minimum Probability bound, used for sequential FDR filtering.
 // If targetProbOpt is provided (e.g., 0.96), only entries with Probability >= targetProb are considered when determining the threshold.
@@ -725,7 +776,7 @@ func computeProteinQvalue(list id.ProtIDList, decoyTag string) map[float64]float
 
 // sequentialFDRControl estimates FDR levels by applying a second filter where all
 // proteins from the protein filtered list are matched against filtered PSMs
-func sequentialFDRControl(pep id.PepIDList, pro id.ProtIDList, psm, psmT, peptide, peptideT, ion, ionT float64, decoyTag string) {
+func sequentialFDRControl(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion float64, first groupThresholds, grouped bool, decoyTag string) {
 
 	extPep := extractPSMfromPepXML("sequential", pep, pro)
 
@@ -742,9 +793,20 @@ func sequentialFDRControl(pep id.PepIDList, pro id.ProtIDList, psm, psmT, peptid
 		"ions":     len(uniqIons),
 	}).Info("Applying sequential FDR estimation")
 
-	filteredPSM, _ := PepXMLFDRFilter(uniqPsms, psm, "PSM", decoyTag, "", 0)
-	filteredPeptides, _ := PepXMLFDRFilter(uniqPeps, peptide, "Peptide", decoyTag, "", peptideT)
-	filteredIons, _ := PepXMLFDRFilter(uniqIons, ion, "Ion", decoyTag, "", ionT)
+	var filteredPSM, filteredPeptides, filteredIons id.PepIDListPtrs
+
+	if grouped {
+		// each group is filtered on its own here too, and no lower than the threshold it
+		// converged to in the first pass, so that the sequential estimation does not pull a
+		// group back up to a threshold the whole data set shares
+		filteredPSM, _ = filterByGroup(uniqPsms, psm, "PSM", decoyTag, zeroBounds(first.psm))
+		filteredPeptides, _ = filterByGroup(uniqPeps, peptide, "Peptide", decoyTag, first.peptide)
+		filteredIons, _ = filterByGroup(uniqIons, ion, "Ion", decoyTag, first.ion)
+	} else {
+		filteredPSM, _ = PepXMLFDRFilter(uniqPsms, psm, "PSM", decoyTag, "", 0)
+		filteredPeptides, _ = PepXMLFDRFilter(uniqPeps, peptide, "Peptide", decoyTag, "", first.peptide[""])
+		filteredIons, _ = PepXMLFDRFilter(uniqIons, ion, "Ion", decoyTag, "", first.ion[""])
+	}
 
 	// a PSM or an ion is reported only if its peptide passed the peptide FDR above
 	filteredPSM, filteredIons = gateByPeptides(filteredPSM, filteredIons, filteredPeptides)
@@ -791,7 +853,7 @@ func gateByPeptides(psms, ions, peptides id.PepIDListPtrs) (id.PepIDListPtrs, id
 
 // twoDFDRFilter estimates FDR levels by applying a second filter by regenerating
 // a protein list with decoys from protXML and pepXML.
-func twoDFDRFilter(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion float64, decoyTag string) {
+func twoDFDRFilter(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion float64, grouped bool, decoyTag string) {
 
 	// filter protein list at given FDR level and regenerate protein list by adding pairing decoys
 	//logrus.Info("Creating mirror image from filtered protein list")
@@ -821,9 +883,17 @@ func twoDFDRFilter(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion float6
 		"ions":     len(uniqIons),
 	}).Info("Second filtering results")
 
-	filteredPSM, _ := PepXMLFDRFilter(uniqPsms, psm, "PSM", decoyTag, "")
-	filteredPeptides, _ := PepXMLFDRFilter(uniqPeps, peptide, "Peptide", decoyTag, "")
-	filteredIons, _ := PepXMLFDRFilter(uniqIons, ion, "Ion", decoyTag, "")
+	var filteredPSM, filteredPeptides, filteredIons id.PepIDListPtrs
+
+	if grouped {
+		filteredPSM, _ = filterByGroup(uniqPsms, psm, "PSM", decoyTag, nil)
+		filteredPeptides, _ = filterByGroup(uniqPeps, peptide, "Peptide", decoyTag, nil)
+		filteredIons, _ = filterByGroup(uniqIons, ion, "Ion", decoyTag, nil)
+	} else {
+		filteredPSM, _ = PepXMLFDRFilter(uniqPsms, psm, "PSM", decoyTag, "")
+		filteredPeptides, _ = PepXMLFDRFilter(uniqPeps, peptide, "Peptide", decoyTag, "")
+		filteredIons, _ = PepXMLFDRFilter(uniqIons, ion, "Ion", decoyTag, "")
+	}
 
 	filteredPSM.Serialize("psm")
 	filteredPeptides.Serialize("pep")

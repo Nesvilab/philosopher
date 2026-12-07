@@ -1,3 +1,19 @@
+Release notes for Philosopher v5.2.0
+
+- Overhaul the group FDR filtering: 'filter --group' now takes a comma-separated list of the
+  variables to stratify by, one or more of 'ntt' (number of enzymatic termini), 'pe' (Protein
+  Evidence) and 'mods' (modification profile), and applies the stratification at the PSM,
+  peptide and ion levels. Philosopher computes the number of enzymatic termini and the Protein
+  Evidence itself, matching MSFragger's group_variable, so the search no longer has to set one.
+- Add a 'Protein Evidence Class' column to psm.tsv: the lowest PE= of the FASTA headers of the
+  proteins the peptide maps to, or NA when none of them carries one.
+- Remove 'filter --delta'; remove the boolean form of 'filter --group', which stratified on the
+  group attribute MSFragger wrote into the pepXML. 'filter --mods' is now the list of
+  modifications '--group mods' counts as common, and no longer stratifies on its own.
+- Stratify the sequential and two-dimensional filters by group as well, so that group FDR is no
+  longer undone by the second pass.
+
+
 Release notes for Philosopher v5.1.2
 
 - Fix bugs related to I/L substitution replacement

@@ -87,7 +87,12 @@ func TestSequentialFDRControl_PeptideGate(t *testing.T) {
 			peptides(wantPSM)["WEAKPEPK"], peptides(wantIon)["WEAKPEPK"], peptides(wantPep)["WEAKPEPK"])
 	}
 
-	sequentialFDRControl(pep, pro, fdr, 0, fdr, 0, fdr, 0, "rev_")
+	ungrouped := groupThresholds{
+		psm:     map[string]float64{"": 0},
+		peptide: map[string]float64{"": 0},
+		ion:     map[string]float64{"": 0},
+	}
+	sequentialFDRControl(pep, pro, fdr, fdr, fdr, ungrouped, false, "rev_")
 
 	var gotPSM, gotPep, gotIon id.PepIDList
 	gotPSM.Restore("psm")

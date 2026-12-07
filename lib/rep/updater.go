@@ -28,6 +28,9 @@ type PeptideMap struct {
 
 // UpdateNumberOfEnzymaticTermini collects the NTT from ProteinProphet
 // and passes along to the final Protein structure.
+//
+// It runs after the filtering, so for the few PSMs ProteinProphet re-mapped, the NTT reported
+// here is not the num_tol_term of the pepXML that --group ntt put the PSM in a group by.
 func (evi *Evidence) UpdateNumberOfEnzymaticTermini(decoyTag string) {
 
 	// restore the original prot.xml output

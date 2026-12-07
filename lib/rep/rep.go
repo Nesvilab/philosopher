@@ -130,6 +130,7 @@ type PSMEvidence struct {
 	PrevAA                           string
 	NextAA                           string
 	Class                            string
+	ProteinEvidence                  int32
 	ProteinStart                     int
 	ProteinEnd                       int
 	NumberOfEnzymaticTermini         uint8
