@@ -10,8 +10,21 @@ Release notes for Philosopher v5.2.0
 - Remove 'filter --delta'; remove the boolean form of 'filter --group', which stratified on the
   group attribute MSFragger wrote into the pepXML. 'filter --mods' is now the list of
   modifications '--group mods' counts as common, and no longer stratifies on its own.
+- '--group mods' reads the delta mass the search left unassigned as a modification of its own,
+  which is what '--delta' used to stratify on: a PSM whose delta mass falls outside -1.5 to 3.5
+  Da is common when '--mods' names a modification of that mass and rare when none does. It is
+  how a labile modification, a glycan above all, reaches the stratification, since such a mass
+  stays on the precursor instead of being written on a residue.
 - Stratify the sequential and two-dimensional filters by group as well, so that group FDR is no
   longer undone by the second pass.
+- Warn about a group too small for the FDR it is filtered at: one holding no decoy, and one
+  holding fewer targets than a single decoy needs for the estimate to stay within the target
+  FDR, a hundred of them at 1%. The group is still filtered on its own.
+- 'pipeline' reads the group FDR variables when it reads the configuration file, and stops there
+  rather than at the filter step when it cannot; 'group: false', the boolean an earlier
+  configuration file carries, goes on asking for no grouping.
+- Rebuild the embedded pipeline configuration template, so that 'pipeline --print' emits the
+  'group' and 'mods' keys of the FDR filtering step.
 
 
 Release notes for Philosopher v5.1.2

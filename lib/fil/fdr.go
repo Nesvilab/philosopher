@@ -28,7 +28,7 @@ type groupThresholds struct {
 // filterByGroup runs the FDR filter once per group, the groups being the labels AssignGroups
 // wrote on the entries, and returns what the groups kept together with the probability
 // threshold each one converged to. A nil bounds leaves the groups unbounded; otherwise a
-// group is filtered no lower than bounds holds for it, zero when it holds none.
+// group is filtered no lower than boundFor gives for it.
 func filterByGroup(input map[string]id.PepIDListPtrs, targetFDR float64, level, decoyTag string, bounds map[string]float64) (id.PepIDListPtrs, map[string]float64) {
 
 	labels, groups := groupsOf(input)
@@ -40,13 +40,15 @@ func filterByGroup(input map[string]id.PepIDListPtrs, targetFDR float64, level, 
 
 		logrus.Info("Filtering ", level, " group ", label)
 
+		warnThinGroup(groups[label], targetFDR, level, label, decoyTag)
+
 		var filtered id.PepIDListPtrs
 		var threshold float64
 
 		if bounds == nil {
 			filtered, threshold = PepXMLFDRFilter(groups[label], targetFDR, level, decoyTag, "")
 		} else {
-			filtered, threshold = PepXMLFDRFilter(groups[label], targetFDR, level, decoyTag, "", bounds[label])
+			filtered, threshold = PepXMLFDRFilter(groups[label], targetFDR, level, decoyTag, "", boundFor(bounds, label, level))
 		}
 
 		thresholds[label] = threshold
@@ -54,6 +56,79 @@ func filterByGroup(input map[string]id.PepIDListPtrs, targetFDR float64, level, 
 	}
 
 	return combined, thresholds
+}
+
+// boundFor gives a group the lower probability bound the pass before it left. A group that
+// pass never scored has none of its own: an entry is labelled by the group of the PSM it is
+// scored on, and the second pass scores a peptide or an ion on a smaller set of PSMs than the
+// first, so a label can reach it that the first pass never produced. Such a group takes the
+// most stringent bound of the groups that were scored, rather than the zero of a missing map
+// entry, which would let the one group the first pass never vetted be the only one filtered
+// with no bound at all.
+func boundFor(bounds map[string]float64, label, level string) float64 {
+
+	if bound, ok := bounds[label]; ok {
+		return bound
+	}
+
+	var strictest float64
+	for _, bound := range bounds {
+		strictest = math.Max(strictest, bound)
+	}
+
+	logrus.Warn("The ", level, " group ", label, " was not filtered in the first pass: filtering it no lower than ", strictest, ", the most stringent bound of the groups that were")
+
+	return strictest
+}
+
+// warnThinGroup reports a group too small for the FDR it is filtered at: one holding no decoy,
+// which leaves its FDR with nothing to estimate from, and one holding fewer targets than a
+// single decoy needs for that estimate to stay within the target FDR, a hundred of them at 1%.
+// Both pass their whole membership at whatever threshold the data reaches, and both are left
+// to: the group is still worth filtering on its own, and the alternative is dropping it.
+func warnThinGroup(group map[string]id.PepIDListPtrs, targetFDR float64, level, label, decoyTag string) {
+
+	targets, decoys := groupProfile(group, level, decoyTag)
+
+	switch {
+
+	case decoys == 0:
+		logrus.Warn("The ", level, " group ", label, " holds no decoy: its FDR cannot be estimated, and the ", targets, " targets it holds are kept")
+
+	case targetFDR > 0 && float64(targets)*targetFDR < 1:
+		logrus.Warn("The ", level, " group ", label, " holds ", targets, " targets, fewer than the ", int(math.Ceil(1/targetFDR)), " a single decoy needs to stay within ", targetFDR*100, "% FDR: its threshold can only sit above the best-scoring decoy it holds")
+	}
+}
+
+// groupProfile counts the targets and the decoys of a group the way the filter counts them:
+// every entry at the PSM level, the best-scoring entry of each peptide or ion at the other two.
+func groupProfile(group map[string]id.PepIDListPtrs, level, decoyTag string) (targets, decoys int) {
+
+	count := func(i *id.PeptideIdentification) {
+		if cla.IsDecoyPSM(*i, decoyTag) {
+			decoys++
+		} else {
+			targets++
+		}
+	}
+
+	for _, entries := range group {
+
+		if len(entries) == 0 {
+			continue
+		}
+
+		if strings.EqualFold(level, "PSM") {
+			for _, i := range entries {
+				count(i)
+			}
+			continue
+		}
+
+		count(entries[0])
+	}
+
+	return targets, decoys
 }
 
 // zeroBounds gives every group of thresholds a lower bound of zero, which is the bound the

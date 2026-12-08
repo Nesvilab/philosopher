@@ -19,6 +19,16 @@ func TestParseGroupVariables(t *testing.T) {
 	}{
 		{name: "no grouping", spec: "", want: nil},
 		{name: "none is no grouping", spec: "none", want: nil},
+		// --group was a boolean before it took variables: a configuration file written for an
+		// earlier version still carries one, and must not stop the run at the filter step
+		{name: "false is no grouping", spec: "false", want: nil},
+		{name: "0 is no grouping", spec: "0", want: nil},
+		{name: "off is no grouping", spec: "off", want: nil},
+		{name: "no is no grouping", spec: "no", want: nil},
+		{name: "upper-case FALSE is no grouping", spec: "FALSE", want: nil},
+		// the old boolean cannot say which variable it grouped on, so it is refused by name
+		{name: "true is refused", spec: "true", wantErr: true},
+		{name: "1 is refused", spec: "1", wantErr: true},
 		{name: "one variable", spec: "ntt", want: []string{"ntt"}},
 		{name: "case and spaces", spec: " NTT , Pe ", want: []string{"ntt", "pe"}},
 		{name: "canonical order", spec: "mods,ntt", want: []string{"ntt", "mods"}},
@@ -162,9 +172,65 @@ func TestParseModListNormalizesTheMass(t *testing.T) {
 	set := parseModList("M:15.99491,n:42.01,C-term:0.9840")
 
 	for _, want := range []string{"M:15.9949", "n:42.0100", "c:0.9840"} {
-		if _, ok := set[want]; !ok {
-			t.Errorf("parseModList did not produce %q, got %v", want, set)
+		if _, ok := set.keys[want]; !ok {
+			t.Errorf("parseModList did not produce %q, got %v", want, set.keys)
 		}
+	}
+
+	// the masses are kept on their own as well: an unassigned delta mass has no site to be
+	// matched on, only a mass
+	if got, want := set.masses, []float64{15.99491, 42.01, 0.9840}; !reflect.DeepEqual(got, want) {
+		t.Errorf("parseModList masses = %v, want %v", got, want)
+	}
+}
+
+// A delta mass the search did not assign to a residue is a modification of its own: outside
+// the window that holds the unmodified peptide and its isotope errors, it makes the PSM rare
+// unless --mods names a modification of that mass. This is what --delta used to group on, and
+// it is the only way a labile modification, a glycan above all, reaches the mods grouping: it
+// stays in the delta mass instead of being written on a residue.
+func TestModificationProfileUnassignedDeltaMass(t *testing.T) {
+
+	common := parseModList("M:15.9949,n:42.0106")
+
+	tests := []struct {
+		name     string
+		massdiff float64
+		mods     []mod.Modification
+		want     string
+	}{
+		{name: "no delta mass", massdiff: 0, want: modsUnmodified},
+		{name: "mass error", massdiff: -0.0021, want: modsUnmodified},
+		{name: "one 13C", massdiff: 1.0034, want: modsUnmodified},
+		{name: "three 13C", massdiff: 3.0101, want: modsUnmodified},
+		{name: "the low edge", massdiff: -1.5, want: modsUnmodified},
+		{name: "the high edge", massdiff: 3.5, want: modsUnmodified},
+		{name: "a glycan", massdiff: 1702.5852, want: modsRare},
+		{name: "a deamidation-sized loss below the window", massdiff: -17.0265, want: modsRare},
+		{name: "an unnamed offset", massdiff: 79.9663, want: modsRare},
+		{name: "an offset --mods names", massdiff: 15.9949, want: modsCommon},
+		{name: "an offset --mods names, measured", massdiff: 15.9971, want: modsCommon},
+		{name: "an offset --mods names, further out than the tolerance", massdiff: 16.0149, want: modsRare},
+		{name: "an offset --mods names on another site", massdiff: 42.0106, want: modsCommon},
+		// a delta mass is counted alongside the modifications written on residues, and one
+		// modification neither of them names is enough to make the PSM rare
+		{name: "a named modification and a named offset", massdiff: 15.9949, mods: []mod.Modification{variableMod("N-term", 42.0106)}, want: modsCommon},
+		{name: "a named modification and an unnamed offset", massdiff: 1702.5852, mods: []mod.Modification{variableMod("M", 15.9949)}, want: modsRare},
+		{name: "an unnamed modification and a named offset", massdiff: 15.9949, mods: []mod.Modification{variableMod("S", 79.9663)}, want: modsRare},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+
+			psm := &id.PeptideIdentification{
+				Massdiff:      tt.massdiff,
+				Modifications: mod.ModificationsSlice{IndexSlice: tt.mods},
+			}
+
+			if got := modificationProfile(psm, common); got != tt.want {
+				t.Errorf("modificationProfile() with delta mass %.4f = %q, want %q", tt.massdiff, got, tt.want)
+			}
+		})
 	}
 }
 

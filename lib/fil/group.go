@@ -2,6 +2,7 @@ package fil
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,6 +44,30 @@ const (
 	modsRare       = "rare"
 )
 
+// A delta mass outside this window is a modification the search did not write on a residue:
+// a mass offset it left on the precursor, a glycan among them. Inside the window sits the
+// unmodified peptide, together with the isotope errors of up to three 13C that a search
+// tolerates, so no delta mass in it is read as a modification.
+const (
+	unassignedDeltaMassLow  = -1.5
+	unassignedDeltaMassHigh = 3.5
+
+	// How far an unassigned delta mass may sit from the mass of a --mods entry and still be
+	// taken for it. A delta mass is measured, so it carries the precursor mass error of a
+	// few ppm, an order below the mass differences that tell two modifications apart.
+	unassignedDeltaMassTolerance = 0.01
+)
+
+// groupOff are the values that ask for no grouping at all. --group was a boolean before it
+// took variables, so a configuration file written for an earlier version carries one of them
+// and has to go on meaning there what it meant then.
+var groupOff = []string{"none", "false", "no", "off", "0"}
+
+// groupOn are the values an earlier --group was turned on with. The variable the grouping ran
+// on was MSFragger's to pick then, so none of them can be translated into one of the names
+// that replace them, and they are refused with those names.
+var groupOn = []string{"true", "yes", "on", "1"}
+
 // ParseGroupVariables reads the value of filter --group: a comma-separated list of the
 // group FDR variables, in any order and any case. It returns them deduplicated and in
 // GroupVariables order, empty when no grouping was asked for.
@@ -53,8 +78,12 @@ func ParseGroupVariables(spec string) ([]string, error) {
 	for _, raw := range strings.Split(spec, ",") {
 
 		v := strings.ToLower(strings.TrimSpace(raw))
-		if len(v) == 0 || v == "none" {
+		if len(v) == 0 || slices.Contains(groupOff, v) {
 			continue
+		}
+
+		if slices.Contains(groupOn, v) {
+			return nil, fmt.Errorf("group FDR variable %q: --group no longer takes a boolean, it takes a comma-separated list of %s", strings.TrimSpace(raw), strings.Join(GroupVariables, ", "))
 		}
 
 		if !slices.Contains(GroupVariables, v) {
@@ -178,10 +207,12 @@ func AssignGroups(p id.PepIDListPtrs, vars []string, mods string) {
 }
 
 // modificationProfile tells which of the three modification groups a PSM falls in: it is
-// rare as soon as it carries one variable modification that common does not name, common
-// when every variable modification it carries is named there, and unmodified when it
-// carries none. Fixed modifications are not counted.
-func modificationProfile(psm *id.PeptideIdentification, common map[string]struct{}) string {
+// rare as soon as it carries one modification that common does not name, common when every
+// modification it carries is named there, and unmodified when it carries none. Two kinds of
+// modification count: a variable one the search wrote on a residue, and a delta mass it left
+// unassigned, which is what --delta used to group on. An unassigned mass has no site, so its
+// mass is all there is to meet a --mods entry on. Fixed modifications are not counted.
+func modificationProfile(psm *id.PeptideIdentification, common commonMods) string {
 
 	var isCommon, isRare bool
 
@@ -191,7 +222,15 @@ func modificationProfile(psm *id.PeptideIdentification, common map[string]struct
 			continue
 		}
 
-		if _, ok := common[modKey(i.AminoAcid, i.MassDiff)]; ok {
+		if common.names(i.AminoAcid, i.MassDiff) {
+			isCommon = true
+		} else {
+			isRare = true
+		}
+	}
+
+	if psm.Massdiff < unassignedDeltaMassLow || psm.Massdiff > unassignedDeltaMassHigh {
+		if common.weighs(psm.Massdiff) {
 			isCommon = true
 		} else {
 			isRare = true
@@ -208,10 +247,37 @@ func modificationProfile(psm *id.PeptideIdentification, common map[string]struct
 	}
 }
 
-// parseModList reads the value of --mods, a comma-separated list of <site>:<mass> entries.
-func parseModList(mods string) map[string]struct{} {
+// commonMods is the --mods list in the two shapes the modification profile reads it in: the
+// site-and-mass keys a modification the search assigned is looked up by, and the masses on
+// their own, which is all an unassigned delta mass can be matched against.
+type commonMods struct {
+	keys   map[string]struct{}
+	masses []float64
+}
 
-	set := make(map[string]struct{})
+// names tells whether --mods holds the modification of this site and this mass.
+func (c commonMods) names(site string, mass float64) bool {
+	_, ok := c.keys[modKey(site, mass)]
+	return ok
+}
+
+// weighs tells whether --mods holds a modification of this mass, whichever site it named it
+// on. It is how an unassigned delta mass meets the list.
+func (c commonMods) weighs(mass float64) bool {
+
+	for _, m := range c.masses {
+		if math.Abs(mass-m) <= unassignedDeltaMassTolerance {
+			return true
+		}
+	}
+
+	return false
+}
+
+// parseModList reads the value of --mods, a comma-separated list of <site>:<mass> entries.
+func parseModList(mods string) commonMods {
+
+	set := commonMods{keys: make(map[string]struct{})}
 
 	for _, raw := range strings.Split(mods, ",") {
 
@@ -222,17 +288,18 @@ func parseModList(mods string) map[string]struct{} {
 
 		site, mass, ok := strings.Cut(entry, ":")
 		if !ok {
-			set[entry] = struct{}{}
+			set.keys[entry] = struct{}{}
 			continue
 		}
 
 		v, err := strconv.ParseFloat(strings.TrimSpace(mass), 64)
 		if err != nil {
-			set[entry] = struct{}{}
+			set.keys[entry] = struct{}{}
 			continue
 		}
 
-		set[modKey(strings.TrimSpace(site), v)] = struct{}{}
+		set.keys[modKey(strings.TrimSpace(site), v)] = struct{}{}
+		set.masses = append(set.masses, v)
 	}
 
 	return set

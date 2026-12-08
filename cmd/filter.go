@@ -85,7 +85,7 @@ func init() {
 		filterCmd.Flags().BoolVarP(&m.Filter.Picked, "picked", "", false, "apply the picked FDR algorithm before the protein scoring")
 		filterCmd.Flags().BoolVarP(&m.Filter.Mapmods, "mapmods", "", false, "map modifications")
 		filterCmd.Flags().BoolVarP(&m.Filter.Inference, "inference", "", false, "extremely fast and efficient protein inference compatible with 2D and Sequential filters")
-		filterCmd.Flags().StringVarP(&m.Filter.Group, "group", "", "", "comma-separated list of variables to stratify the FDR filtering by: ntt, pe, mods")
+		filterCmd.Flags().StringVarP(&m.Filter.Group, "group", "", "", "comma-separated list of variables to stratify the FDR filtering by: ntt, pe, mods ('none' for no grouping)")
 		filterCmd.Flags().MarkHidden("probin")
 		filterCmd.Flags().MarkHidden("dbbin")
 		filterCmd.Flags().IntVarP(&m.Filter.MinPepLen, "minPepLen", "", 7, "minimum peptide length criterion for protein probability assignment")
