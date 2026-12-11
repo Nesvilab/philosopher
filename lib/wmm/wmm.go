@@ -145,4 +145,4 @@ corresponding protein to which they were assigned as either unique or razor pept
 mapped to the same gene were kept as separate entries.
 */
 
-// The tutorial describing all steps of the analysis, including specific input parameter files, command-line option, and all software tools necessary to replicate the results are available at https://github.com/Nesvilab.//
+// The tutorial describing all steps of the analysis, including specific input parameter files, command-line option, and all software tools necessary to replicate the results are available at https://github.com/Nesvilab/philosopher

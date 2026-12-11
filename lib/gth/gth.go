@@ -32,7 +32,7 @@ type Releases []Release
 func UpdateChecker(v, b string) {
 
 	// GET request
-	res, e := http.Get("https://api.github.com/repos/prvst/philosopher/releases")
+	res, e := http.Get("https://api.github.com/repos/Nesvilab/philosopher/releases")
 	if e != nil {
 		msg.Custom(errors.New("can't check for updates, server unreachable"), "warning")
 	} else {

@@ -2,7 +2,7 @@
   <img height="420" width="593" src="/images/philosopher.png">
 </p>
 
-[![Release](https://img.shields.io/github/release/nesvilab/philosopher.svg?color=purple&style=for-the-badge)](https://github.com/Nesvilab/philosopher/releases/latest)
+[![Release](https://img.shields.io/github/v/release/nesvilab/philosopher.svg?color=purple&style=for-the-badge)](https://github.com/Nesvilab/philosopher/releases/latest)
 ![Golang](https://img.shields.io/badge/Go-1.19.4-blue.svg?style=for-the-badge)
 [![Go Report Card](https://goreportcard.com/badge/github.com/Nesvilab/philosopher?style=for-the-badge&color=red&logo=appveyor)](https://goreportcard.com/report/github.com/Nesvilab/philosopher)
 ![GitHub](https://img.shields.io/github/license/Nesvilab/philosopher?style=for-the-badge)
@@ -39,14 +39,14 @@
 Philosopher is part of [FragPipe](https://fragpipe.nesvilab.org/) which has a user-friendly GUI.
 
 ## Documentation
-See the [documentation](https://github.com/Nesvilab/philosopher/wiki/Home) for more details about the available commands.
+See the [documentation](https://github.com/Nesvilab/philosopher/wiki) for more details about the available commands.
 
 ## Questions, requests and bug reports
-If you have any questions or remarks please use the [Discussion board](https://github.com/Nesvilab/philosopher/discussions). If you want to report a bug, please use the [Issue tracker](https://github.com/nesvilab/philosopher/issues).
+For questions, remarks or bug reports, please use the [Issue tracker](https://github.com/nesvilab/philosopher/issues).
 
 
 ## How to cite
 da Veiga Leprevost F, Haynes SE, Avtonomov DM, Chang HY, Shanmugam AK, Mellacheruvu D, Kong AT, Nesvizhskii AI. [Philosopher: a versatile toolkit for shotgun proteomics data analysis](https://doi.org/10.1038/s41592-020-0912-y). Nat Methods. 2020 Sep;17(9):869-870. doi: 10.1038/s41592-020-0912-y. PMID: 32669682; PMCID: PMC7509848.
 
 ## About the authors
-[Alexey Nesvizhskii's research group](http://www.nesvilab.org/)
+[Alexey Nesvizhskii's research group](https://www.nesvilab.org/)

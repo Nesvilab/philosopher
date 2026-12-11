@@ -1,5 +1,5 @@
 # This is an example goreleaser.yaml file with some sane defaults.
-# Make sure to check the documentation at http://goreleaser.com
+# Make sure to check the documentation at https://goreleaser.com/
 project_name: philosopher
 
 env_files:
