@@ -318,6 +318,7 @@ func processPeptideIdentifications(p id.PepIDListPtrs, decoyTag string, psm, pep
 		filteredIons, thresholds.ion = filterByGroup(uniqIons, ion, "Ion", decoyTag, nil)
 
 		warnFailedInBestGroup(uniqPeps, filteredPeptides, thresholds, decoyTag)
+		thresholds.scoredOn = failedBestPSMs(uniqPeps, filteredPSM)
 
 	} else {
 

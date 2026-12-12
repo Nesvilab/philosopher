@@ -32,17 +32,23 @@ Release notes for Philosopher v5.2.0
   form of it passes the peptide level. Each form still has to pass the PSM and the ion FDR of
   its own group, so a phosphopeptide whose sequence passed unmodified is reported when its PSMs
   and ions pass the rare group, while a sequence seen phosphorylated only has to pass the peptide
-  FDR of the rare group. A warning names the sequences that fail in the group of their best PSM
-  although another of their forms clears the thresholds of its own group, as such a sequence is
-  lost with every form of it.
-- peptide.tsv takes 'Class' from the group the sequence was filed under at the peptide level,
-  rather than from whichever of its PSMs it read last.
+  FDR of the rare group. The second pass of the sequential filter scores and files each sequence
+  as the first pass did, on its best PSM, even when that PSM failed the PSM FDR of its group and
+  only another form of the sequence reached the second pass.
+- Warn about the sequences the peptide FDR rejects in the group of their best PSM although
+  another of their forms clears the PSM and peptide thresholds of its own group. Unless the 2D
+  filter, which estimates the FDR anew, accepts it, such a sequence has no row in peptide.tsv,
+  and the sequential filter removes its PSMs and ions as well.
+- peptide.tsv takes 'Class' from the PSM the peptide FDR scored the sequence on, the group it was
+  filed under, rather than from whichever of its PSMs it read last. Without '--group', where
+  'Class' is the group attribute of the pepXML when the search wrote one, it is likewise that of
+  the best PSM.
 - Fix the FDR filter never evaluating the last entry of a list: a group whose FDR stays within
   the target lost its lowest entry, and the second pass of the sequential filter lost the entry
   sitting on the threshold of the first, so that with '--prot 1' the two passes disagreed.
 - Break ties on probability by spectrum, peptide, charge and protein, so the group a peptide or
-  an ion takes from its best PSM no longer depends on the input order or differs between the two
-  passes of the sequential filter.
+  an ion takes from its best PSM no longer depends on the order the PSMs come in, which differs
+  between the two passes of the sequential filter.
 - The thin-group warning is no longer repeated in the second pass of the sequential filter,
   which filters what the first pass kept.
 - A PSM whose probability the pepXML wrote as "nan" is scored 0, with a warning. It used to set

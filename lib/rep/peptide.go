@@ -39,8 +39,10 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 
 	// the Class of a peptide is the group the group FDR filed it under, the group of the entry
 	// the peptide FDR scored it on, its best PSM. The PSMs below would not tell: the last one
-	// seen could be a form of the sequence in any other group. Should pep hold several entries
-	// of a sequence, the best one, in the order the filter sorts them, gives the group
+	// seen could be a form of the sequence in any other group. (With the sequential filter that
+	// PSM may have failed the PSM FDR of its group, and the sequence been reported on another
+	// form that passed in its own.) Should pep hold several entries of a sequence, the best one,
+	// in the order the filter sorts them, gives the group
 	var scored = make(map[string]*id.PeptideIdentification)
 
 	for idx, i := range pep {
