@@ -325,6 +325,10 @@ func (p *PepXML) Read(f string) {
 			p.PeptideIdentification[idx] = processSpectrumQuery(i, declared, p.DecoyTag, p.FileName)
 		}
 
+		if n := zeroNaNProbabilities(p.PeptideIdentification); n > 0 {
+			logrus.Warning(n, " PSMs of ", f, " carry a probability that is not a number; they are scored 0")
+		}
+
 		p.Prophet = string(mpa.AnalysisSummary[0].Analysis)
 		p.Models = models
 
@@ -335,6 +339,23 @@ func (p *PepXML) Read(f string) {
 		}
 
 	}
+}
+
+// zeroNaNProbabilities scores 0 every PSM whose probability is not a number, and returns how
+// many there were. A pepXML can write one as "nan", which parses without an error, and the FDR
+// filter cannot place it among the others: sorted last, it set the threshold of its list to NaN,
+// which no probability reaches, and the whole list was lost
+func zeroNaNProbabilities(list PepIDList) int {
+
+	n := 0
+	for i := range list {
+		if math.IsNaN(list[i].Probability) {
+			list[i].Probability = 0
+			n++
+		}
+	}
+
+	return n
 }
 
 // ReadPepXMLInput reads one or more fies and organize the data into PSM list

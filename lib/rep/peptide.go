@@ -22,7 +22,8 @@ import (
 
 // AssemblePeptideReport builds the peptide report from the filtered peptides, pep, and the PSMs
 // of the evidence. grouped says the peptides passed a group FDR, in which pep holds one entry per
-// group a sequence passed in
+// group a sequence passed the peptide FDR in. (With --inference and no protXML, filter hands the
+// PSM list over as pep instead, one entry per PSM, as it always has.)
 func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string, grouped bool) {
 
 	var pepSeqMap = make(map[string]bool) //is this a decoy
