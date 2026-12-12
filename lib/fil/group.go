@@ -146,15 +146,25 @@ func ProteinEvidenceMap(dbBin string) map[string]int32 {
 	return pe
 }
 
-// AssignProteinEvidence gives every PSM the lowest PE= value among the proteins its peptide
-// maps to, the protein of the search hit and the alternative proteins alike. That is the
-// group MSFragger's XMLWriter.getGroup assigns for group_variable = 2. A peptide whose
-// proteins carry no PE= gets id.NoProteinEvidence.
-func AssignProteinEvidence(p id.PepIDListPtrs, pe map[string]int32) {
+// AssignProteinEvidence gives every PSM the lowest PE= value among the target proteins its
+// peptide maps to, the protein of the search hit and the alternative proteins alike. A peptide
+// that maps to a target protein is a target, so a decoy protein it also maps to does not count:
+// its PE= is the one of the target it was reversed from, and would file a peptide found only in
+// a PE=2 target under PE=1 because some reversed PE=1 protein happens to hold the same sequence.
+// A peptide mapping to decoys only takes the lowest PE= among them. Before, every protein counted,
+// the way MSFragger's XMLWriter.getGroup was taken to assign group_variable = 2, so for the
+// peptides a target and a decoy share the two may now differ. decoyTag is the decoy prefix;
+// empty, every protein counts as a target. A peptide whose proteins carry no PE= gets
+// id.NoProteinEvidence.
+func AssignProteinEvidence(p id.PepIDListPtrs, pe map[string]int32, decoyTag string) {
 
 	// the proteins a peptide maps to are the same wherever it was identified, as they are
 	// in MSFragger, which keys its own protein sets by the peptide sequence
 	lowestFor := make(map[string]int32)
+
+	isDecoy := func(protein string) bool {
+		return len(decoyTag) > 0 && strings.HasPrefix(protein, decoyTag)
+	}
 
 	for _, psm := range p {
 
@@ -163,8 +173,18 @@ func AssignProteinEvidence(p id.PepIDListPtrs, pe map[string]int32) {
 			continue
 		}
 
+		hasTarget := !isDecoy(psm.Protein)
+		for protein := range psm.AlternativeProteins {
+			if !isDecoy(protein) {
+				hasTarget = true
+			}
+		}
+
 		lowest := id.NoProteinEvidence
 		consider := func(protein string) {
+			if hasTarget && isDecoy(protein) {
+				return
+			}
 			if v, ok := pe[protein]; ok && (lowest == id.NoProteinEvidence || v < lowest) {
 				lowest = v
 			}

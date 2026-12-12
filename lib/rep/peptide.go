@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,8 +20,11 @@ import (
 	"github.com/Nesvilab/philosopher/lib/msg"
 )
 
-// AssemblePeptideReport reports consist on ion reporting
-func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
+// AssemblePeptideReport builds the peptide report from the filtered peptides, pep, and the PSMs
+// of the evidence. grouped says the peptides passed a group FDR, in which pep holds one entry per
+// group a sequence passed the peptide FDR in. (With --inference and no protXML, filter hands the
+// PSM list over as pep instead, one entry per PSM, as it always has.)
+func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string, grouped bool) {
 
 	var pepSeqMap = make(map[string]bool) //is this a decoy
 	var pepCSMap = make(map[string][]uint8)
@@ -33,10 +38,30 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 	var nextAA = make(map[string]string)
 	var spectra = make(map[string][]id.SpectrumType)
 	var pepMods = make(map[string][]mod.Modification)
-	var pepClass = make(map[string]string)
 
-	for _, i := range pep {
+	// the Class of a peptide is the group it passed the peptide FDR in, read off the filtered
+	// peptides: one entry per group with group FDR, so a sequence that passed in several
+	// groups lists them all. Its PSMs would not tell: the last one seen could belong to a group
+	// the peptide never passed in
+	var pepClasses = make(map[string]map[string]struct{})
+
+	// with group FDR the Probability and the Qvalue of a peptide are those of the best group it
+	// passed in, the entry the peptide FDR scored: a PSM of the same sequence in a group where
+	// the peptide failed carries that group's q-value, and without the sequential filter's gate
+	// it can still be among the PSMs below and outscore the groups that passed
+	var passed = make(map[string]*id.PeptideIdentification)
+
+	for idx, i := range pep {
 		pepSeqMap[i.Peptide] = cla.IsDecoyPSM(i, decoyTag)
+		if len(i.Class) > 0 {
+			if pepClasses[i.Peptide] == nil {
+				pepClasses[i.Peptide] = make(map[string]struct{})
+			}
+			pepClasses[i.Peptide][i.Class] = struct{}{}
+		}
+		if best, ok := passed[i.Peptide]; !ok || i.Probability > best.Probability || (i.Probability == best.Probability && i.PeptideQvalue < best.PeptideQvalue) {
+			passed[i.Peptide] = &pep[idx]
+		}
 	}
 
 	for _, i := range evi.PSM {
@@ -48,7 +73,6 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 			pepProt[i.Peptide] = i.Protein
 			prevAA[i.Peptide] = i.PrevAA
 			nextAA[i.Peptide] = i.NextAA
-			pepClass[i.Peptide] = i.Class
 
 			if i.Intensity > pepInt[i.Peptide] {
 				pepInt[i.Peptide] = i.Intensity
@@ -70,11 +94,18 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 
 		}
 
-		if i.Probability > bestProb[i.Peptide] {
+		if !grouped && i.Probability > bestProb[i.Peptide] {
 			bestProb[i.Peptide] = i.Probability
 			bestQvalue[i.Peptide] = i.PeptideQvalue
 		}
 
+	}
+
+	if grouped {
+		for k, i := range passed {
+			bestProb[k] = i.Probability
+			bestQvalue[k] = i.PeptideQvalue
+		}
 	}
 
 	evi.Peptides = make(PeptideEvidenceList, len(pepSeqMap))
@@ -96,7 +127,7 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 
 		pep.PrevAA = prevAA[k]
 		pep.NextAA = nextAA[k]
-		pep.Class = pepClass[k]
+		pep.Class = strings.Join(slices.Sorted(maps.Keys(pepClasses[k])), ", ")
 
 		for _, i := range spectra[k] {
 			pep.Spectra[i] = 0

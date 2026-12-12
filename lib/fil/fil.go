@@ -1,6 +1,7 @@
 package fil
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"github.com/Nesvilab/philosopher/lib/cla"
@@ -14,6 +15,7 @@ import (
 	"github.com/Nesvilab/philosopher/lib/uti"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -91,7 +93,7 @@ func Run(f met.Data) met.Data {
 
 	// the Protein Evidence class goes on every PSM, for the reports to show, whether or not
 	// the group FDR filtering stratifies on it
-	AssignProteinEvidence(pepid, ProteinEvidenceMap(dbBin))
+	AssignProteinEvidence(pepid, ProteinEvidenceMap(dbBin), f.Filter.Tag)
 
 	if grouped {
 		logrus.Info("Stratifying the FDR filtering by ", strings.Join(groupVars, ", "))
@@ -175,7 +177,7 @@ func Run(f met.Data) met.Data {
 
 	var pept id.PepIDList
 	pept.Restore("pep")
-	e.AssemblePeptideReport(pept, f.Filter.Tag)
+	e.AssemblePeptideReport(pept, f.Filter.Tag, grouped)
 	pept = nil
 
 	// evaluate modifications in data set
@@ -312,7 +314,7 @@ func processPeptideIdentifications(p id.PepIDListPtrs, decoyTag string, psm, pep
 	if grouped {
 
 		filteredPSM, thresholds.psm = filterByGroup(uniqPsms, psm, "PSM", decoyTag, nil)
-		filteredPeptides, thresholds.peptide = filterByGroup(uniqPeps, peptide, "Peptide", decoyTag, nil)
+		filteredPeptides, thresholds.peptide = filterByGroup(peptidesForFDR(p, grouped), peptide, "Peptide", decoyTag, nil)
 		filteredIons, thresholds.ion = filterByGroup(uniqIons, ion, "Ion", decoyTag, nil)
 
 	} else {
@@ -337,8 +339,10 @@ func processPeptideIdentifications(p id.PepIDListPtrs, decoyTag string, psm, pep
 	go func() { defer wg.Done(); filteredIons.Serialize("ion") }()
 	wg.Wait()
 
-	// every peptide the peptide FDR above counted, each with the PSM it was scored on, for
-	// IonQuant to compute a peptide FDR across experiments
+	// every peptide of the search, each with its best PSM, for IonQuant to compute a peptide FDR
+	// across experiments. Without group FDR these are the peptides the peptide FDR above counted;
+	// with it, that FDR counts a peptide once in each group it was seen in, and this list stays
+	// one row per stripped sequence
 	targets, decoys, err := writePeptideTargetDecoy(uniqPeps, decoyTag, pepTDFile)
 	if err != nil {
 		msg.WriteFile(fmt.Errorf("cannot write %s: %w", pepTDFile, err), "error")
@@ -397,7 +401,7 @@ func ExtractIonsFromPSMs(p id.PepIDListPtrs) map[string]id.PepIDListPtrs {
 
 	// organize id list by score
 	for _, v := range uniqMap {
-		sort.Sort(v)
+		sortByProbability(v)
 	}
 
 	return uniqMap
@@ -414,10 +418,94 @@ func GetUniquePeptides(p id.PepIDListPtrs) map[string]id.PepIDListPtrs {
 
 	// organize id list by score
 	for _, v := range uniqMap {
-		sort.Sort(v)
+		sortByProbability(v)
 	}
 
 	return uniqMap
+}
+
+// peptidesForFDR gives the peptides the peptide-level FDR scores. Without group FDR a peptide
+// is a stripped sequence, as GetUniquePeptides has it. With group FDR it is a stripped sequence
+// within one group, keyed by peptideKey: a sequence identified both unmodified and phosphorylated
+// is a peptide of the unmodified group and another of the rare one, each scored on its best PSM
+// of that group. Keyed by the sequence alone, the peptide took the group of its single best PSM,
+// and its other forms passed the peptide FDR on that PSM without ever facing their own group.
+func peptidesForFDR(p id.PepIDListPtrs, grouped bool) map[string]id.PepIDListPtrs {
+
+	if !grouped {
+		return GetUniquePeptides(p)
+	}
+
+	uniqMap := make(map[string]id.PepIDListPtrs)
+
+	for _, i := range p {
+		k := peptideKey(i, grouped)
+		uniqMap[k] = append(uniqMap[k], i)
+	}
+
+	for _, v := range uniqMap {
+		sortByProbability(v)
+	}
+
+	return uniqMap
+}
+
+// sequenceCount counts the stripped sequences of p, the unit the logs count peptides in whether
+// or not the peptide FDR is grouped
+func sequenceCount(p id.PepIDListPtrs) int {
+
+	seen := make(map[string]struct{})
+	for _, i := range p {
+		seen[i.Peptide] = struct{}{}
+	}
+
+	return len(seen)
+}
+
+// peptideKey names the peptide a PSM counts towards at the peptide level: its stripped sequence,
+// and with group FDR also the group AssignGroups labelled it with.
+func peptideKey(i *id.PeptideIdentification, grouped bool) string {
+
+	if !grouped {
+		return i.Peptide
+	}
+
+	return i.Peptide + "#" + i.Class
+}
+
+// compareByProbability orders PSMs by Probability, the best first, and PSMs tied on it by spectrum,
+// peptide, charge and protein, so that the order does not depend on the order they came in. The
+// first PSM of a peptide or an ion is the one it is scored on and takes its group from, and the
+// two passes of the sequential filter build their lists in different orders: without this
+// tie-break, a peptide whose best PSMs tie across groups could be filed under one group in the
+// first pass and under another in the second.
+func compareByProbability(a, b *id.PeptideIdentification) int {
+
+	if c := cmp.Compare(b.Probability, a.Probability); c != 0 {
+		return c
+	}
+
+	if c := a.SpectrumFileName().Compare(b.SpectrumFileName()); c != 0 {
+		return c
+	}
+
+	if c := strings.Compare(a.Peptide, b.Peptide); c != 0 {
+		return c
+	}
+
+	if c := cmp.Compare(a.AssumedCharge, b.AssumedCharge); c != 0 {
+		return c
+	}
+
+	return strings.Compare(a.Protein, b.Protein)
+}
+
+// sortByProbability sorts PSMs in compareByProbability order. That order leaves no two PSMs of
+// a list tied, so it needs no stable sort to come out the same whatever the input order, and the
+// comparison builds no string: it runs on the list of every peptide and ion, where ties on
+// Probability are common
+func sortByProbability(list id.PepIDListPtrs) {
+	slices.SortFunc(list, compareByProbability)
 }
 
 // ReadProtXMLInput reads one or more fies and organize the data into PSM list

@@ -40,7 +40,11 @@ func filterByGroup(input map[string]id.PepIDListPtrs, targetFDR float64, level, 
 
 		logrus.Info("Filtering ", level, " group ", label)
 
-		warnThinGroup(groups[label], targetFDR, level, label, decoyTag)
+		// a bounded pass filters what the first pass already kept, so a group in it holding no
+		// decoy is what the first pass is expected to leave, not a group too thin to estimate
+		if bounds == nil {
+			warnThinGroup(groups[label], targetFDR, level, label, decoyTag)
+		}
 
 		var filtered id.PepIDListPtrs
 		var threshold float64
@@ -198,9 +202,6 @@ func PepXMLFDRFilter(input map[string]id.PepIDListPtrs, targetFDR float64, level
 			}
 		}
 
-		// determine the minimal Probability that satisfying the FDR threshold
-		limit := (len(list) - 1)
-
 		// retrieve extract q-value based on level and determine minProb
 		getQvalue := func(item *id.PeptideIdentification, level string) float64 {
 			switch level {
@@ -215,7 +216,10 @@ func PepXMLFDRFilter(input map[string]id.PepIDListPtrs, targetFDR float64, level
 			}
 		}
 
-		for j := 0; j < limit; j++ {
+		// every entry is a candidate, the last one included: a group whose FDR never exceeds
+		// the target keeps all of it, and the second pass of the sequential filter, whose list
+		// ends at the threshold of the first, keeps the entry sitting on that threshold
+		for j := range list {
 			if list[j].Probability < minProbBound {
 				break // early break as list is sorted by Probability descending order
 			}
@@ -276,23 +280,7 @@ func computePepIDQvalue(list id.PepIDListPtrs, level, decoyTag string) {
 	// input list is built from map iteration, so without a tie-breaker the
 	// within-tier order (and therefore the FDR bookkeeping below) can differ
 	// between runs on identical input.
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].Probability != list[j].Probability {
-			return list[i].Probability > list[j].Probability
-		}
-		si := list[i].SpectrumFileName().Str()
-		sj := list[j].SpectrumFileName().Str()
-		if si != sj {
-			return si < sj
-		}
-		if list[i].Peptide != list[j].Peptide {
-			return list[i].Peptide < list[j].Peptide
-		}
-		if list[i].AssumedCharge != list[j].AssumedCharge {
-			return list[i].AssumedCharge < list[j].AssumedCharge
-		}
-		return list[i].Protein < list[j].Protein
-	})
+	sortByProbability(list)
 
 	// Build the Probability -> FDR map using cumulative counts at the END of
 	// each probability tier (i.e. counts over ALL entries with Probability
@@ -859,12 +847,12 @@ func sequentialFDRControl(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion
 	sort.Sort(extPep)
 
 	uniqPsms := GetUniquePSMs(extPep)
-	uniqPeps := GetUniquePeptides(extPep)
+	uniqPeps := peptidesForFDR(extPep, grouped)
 	uniqIons := getUniquePeptideIons(extPep)
 
 	logrus.WithFields(logrus.Fields{
 		"psms":     len(uniqPsms),
-		"peptides": len(uniqPeps),
+		"peptides": sequenceCount(extPep),
 		"ions":     len(uniqIons),
 	}).Info("Applying sequential FDR estimation")
 
@@ -883,8 +871,9 @@ func sequentialFDRControl(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion
 		filteredIons, _ = PepXMLFDRFilter(uniqIons, ion, "Ion", decoyTag, "", first.ion[""])
 	}
 
-	// a PSM or an ion is reported only if its peptide passed the peptide FDR above
-	filteredPSM, filteredIons = gateByPeptides(filteredPSM, filteredIons, filteredPeptides)
+	// a PSM or an ion is reported only if its peptide passed the peptide FDR above; with group
+	// FDR, the peptide of its own group
+	filteredPSM, filteredIons = gateByPeptides(filteredPSM, filteredIons, filteredPeptides, grouped)
 
 	wg := sync.WaitGroup{}
 	wg.Add(3)
@@ -895,20 +884,22 @@ func sequentialFDRControl(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion
 
 }
 
-// gateByPeptides keeps the PSMs and the ions whose peptide, the stripped sequence of the
-// pepXML, is one of peptides. The FDR thresholds of the PSMs and the ions are computed before
-// this gate, which only removes entries from their lists
-func gateByPeptides(psms, ions, peptides id.PepIDListPtrs) (id.PepIDListPtrs, id.PepIDListPtrs) {
+// gateByPeptides keeps the PSMs and the ions whose peptide is one of peptides: the stripped
+// sequence of the pepXML, and with grouped the group as well, the key peptidesForFDR gives. A
+// PSM of a group is then kept only if the peptide of that group passed, not on the strength of
+// the same sequence passing in another group. The FDR thresholds of the PSMs and the ions are
+// computed before this gate, which only removes entries from their lists
+func gateByPeptides(psms, ions, peptides id.PepIDListPtrs, grouped bool) (id.PepIDListPtrs, id.PepIDListPtrs) {
 
 	passed := make(map[string]struct{}, len(peptides))
 	for _, i := range peptides {
-		passed[i.Peptide] = struct{}{}
+		passed[peptideKey(i, grouped)] = struct{}{}
 	}
 
 	keep := func(list id.PepIDListPtrs) (id.PepIDListPtrs, int) {
 		kept := make(id.PepIDListPtrs, 0, len(list))
 		for _, i := range list {
-			if _, ok := passed[i.Peptide]; ok {
+			if _, ok := passed[peptideKey(i, grouped)]; ok {
 				kept = append(kept, i)
 			}
 		}
@@ -949,12 +940,12 @@ func twoDFDRFilter(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion float6
 	sort.Sort(extPep)
 
 	uniqPsms := GetUniquePSMs(extPep)
-	uniqPeps := GetUniquePeptides(extPep)
+	uniqPeps := peptidesForFDR(extPep, grouped)
 	uniqIons := getUniquePeptideIons(extPep)
 
 	logrus.WithFields(logrus.Fields{
 		"psms":     len(uniqPsms),
-		"peptides": len(uniqPeps),
+		"peptides": sequenceCount(extPep),
 		"ions":     len(uniqIons),
 	}).Info("Second filtering results")
 
