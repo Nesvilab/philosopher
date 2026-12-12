@@ -1,6 +1,7 @@
 package id
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -127,5 +128,20 @@ func TestSortedSpectraAndIonForms(t *testing.T) {
 	}
 	if got := SortedIonForms(ions); !slices.Equal(got, wantIons) {
 		t.Errorf("SortedIonForms = %v, want %v", got, wantIons)
+	}
+}
+
+// A probability the pepXML wrote as "nan" is read as NaN without an error, and is scored 0.
+func TestZeroNaNProbabilities(t *testing.T) {
+
+	list := PepIDList{{Probability: 0.9}, {Probability: math.NaN()}, {Probability: 0}, {Probability: math.NaN()}}
+
+	if n := zeroNaNProbabilities(list); n != 2 {
+		t.Errorf("%d PSMs zeroed, want 2", n)
+	}
+	for i, want := range []float64{0.9, 0, 0, 0} {
+		if list[i].Probability != want {
+			t.Errorf("PSM %d probability %g, want %g", i, list[i].Probability, want)
+		}
 	}
 }

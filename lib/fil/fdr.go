@@ -23,6 +23,10 @@ type groupThresholds struct {
 	psm     map[string]float64
 	peptide map[string]float64
 	ion     map[string]float64
+	// scoredOn holds the PSM the first pass scored a sequence on, for the sequences whose best
+	// PSM failed the PSM FDR of its group while another of their PSMs passed in its own group;
+	// the second pass of the sequential filter gets only the PSMs that passed
+	scoredOn map[string]id.PeptideIdentification
 }
 
 // filterByGroup runs the FDR filter once per group, the groups being the labels AssignGroups
@@ -40,7 +44,11 @@ func filterByGroup(input map[string]id.PepIDListPtrs, targetFDR float64, level, 
 
 		logrus.Info("Filtering ", level, " group ", label)
 
-		warnThinGroup(groups[label], targetFDR, level, label, decoyTag)
+		// a bounded pass filters what the first pass already kept, so a group in it holding no
+		// decoy is what the first pass is expected to leave, not a group too thin to estimate
+		if bounds == nil {
+			warnThinGroup(groups[label], targetFDR, level, label, decoyTag)
+		}
 
 		var filtered id.PepIDListPtrs
 		var threshold float64
@@ -131,6 +139,125 @@ func groupProfile(group map[string]id.PepIDListPtrs, level, decoyTag string) (ta
 	return targets, decoys
 }
 
+// warnFailedInBestGroup reports the sequences the grouped peptide FDR rejected although another
+// of their forms, on its own, clears the thresholds of its own group. The peptide FDR scores a
+// sequence on its best PSM, in the group of that PSM only, and the sequence passes or fails there
+// with all its forms. A sequence whose best PSM is phosphorylated and fails the rare group gets
+// no peptide, even when its best unmodified PSM clears the PSM and the peptide thresholds the
+// unmodified group converged to; the second pass of the sequential filter, which scores it on
+// the same PSM, then removes its PSMs and ions as well. peptides are the sequences the peptide
+// FDR scored, each with its PSMs best first, and passed the entries it kept. A group with no
+// peptide threshold, none of whose sequences had its best PSM in it, cannot be judged and is
+// skipped. It returns the number of sequences it reports.
+func warnFailedInBestGroup(peptides map[string]id.PepIDListPtrs, passed id.PepIDListPtrs, t groupThresholds, decoyTag string) int {
+
+	kept := make(map[string]struct{}, len(passed))
+	for _, i := range passed {
+		kept[i.Peptide] = struct{}{}
+	}
+
+	var lost []string
+
+	for _, sequence := range uti.SortedKeys(peptides) {
+
+		psms := peptides[sequence]
+		if len(psms) == 0 || cla.IsDecoyPSM(*psms[0], decoyTag) {
+			continue
+		}
+
+		if _, ok := kept[sequence]; ok {
+			continue
+		}
+
+		// best first: the first PSM of a group is the best of the sequence's form in that group
+		seen := map[string]bool{psms[0].Class: true}
+		for _, i := range psms[1:] {
+
+			if seen[i.Class] {
+				continue
+			}
+			seen[i.Class] = true
+
+			psmThreshold, scoredPSM := t.psm[i.Class]
+			peptideThreshold, scoredPeptide := t.peptide[i.Class]
+			if scoredPSM && scoredPeptide && i.Probability >= psmThreshold && i.Probability >= peptideThreshold {
+				lost = append(lost, sequence)
+				break
+			}
+		}
+	}
+
+	if len(lost) > 0 {
+		shown := strings.Join(lost[:min(len(lost), 10)], ", ")
+		if len(lost) > 10 {
+			shown += ", ..."
+		}
+		sequences := "sequences"
+		if len(lost) == 1 {
+			sequences = "sequence"
+		}
+		logrus.Warn("The peptide FDR rejected ", len(lost), " ", sequences, " in the group of the best PSM, the only group a sequence is scored in, although another form clears the PSM and peptide thresholds of its own group: ", shown)
+	}
+
+	return len(lost)
+}
+
+// failedBestPSMs returns a copy of the PSM each sequence of peptides was scored on, its best,
+// for the sequences whose best PSM is not one of passed, the PSMs that passed the PSM FDR, while
+// another of their PSMs is. Those are the PSMs the second pass of the sequential filter, which
+// starts from passed, would otherwise not see. peptides are the sequences the first pass scored,
+// each with its PSMs best first. Without group FDR a sequence whose best PSM fails the PSM FDR
+// has no other PSM that passes it, and there is none.
+func failedBestPSMs(peptides map[string]id.PepIDListPtrs, passed id.PepIDListPtrs) map[string]id.PeptideIdentification {
+
+	kept := make(map[*id.PeptideIdentification]struct{}, len(passed))
+	reached := make(map[string]struct{}, len(passed))
+	for _, i := range passed {
+		kept[i] = struct{}{}
+		reached[i.Peptide] = struct{}{}
+	}
+
+	failed := make(map[string]id.PeptideIdentification)
+	for sequence, psms := range peptides {
+		if len(psms) == 0 {
+			continue
+		}
+		if _, ok := reached[sequence]; !ok {
+			continue
+		}
+		if _, ok := kept[psms[0]]; ok {
+			continue
+		}
+		failed[sequence] = *psms[0]
+	}
+
+	return failed
+}
+
+// scoreAsTheFirstPass puts the PSM the first pass scored a sequence on, from scoredOn, in front
+// of the sequence's PSMs in peptides, the second pass's, and returns the number of sequences it
+// did that for. The second pass then scores and files every sequence as the first did, on its
+// best PSM, in the group of that PSM, against the threshold that group converged to. Without it
+// a sequence whose best PSM failed the PSM FDR was scored on another form, and filed under its
+// group: the second pass could reject there a sequence the first accepted, and remove PSMs and
+// ions that passed their own group's FDR, or count a decoy in a group the first pass had not,
+// raising its threshold. The PSM put back is a peptide entry only: it is no PSM or ion of the
+// second pass.
+func scoreAsTheFirstPass(peptides map[string]id.PepIDListPtrs, scoredOn map[string]id.PeptideIdentification) int {
+
+	n := 0
+	for sequence, best := range scoredOn {
+		psms, ok := peptides[sequence]
+		if !ok {
+			continue
+		}
+		peptides[sequence] = append(id.PepIDListPtrs{&best}, psms...)
+		n++
+	}
+
+	return n
+}
+
 // zeroBounds gives every group of thresholds a lower bound of zero, which is the bound the
 // sequential filter puts on the PSM level.
 func zeroBounds(thresholds map[string]float64) map[string]float64 {
@@ -198,9 +325,6 @@ func PepXMLFDRFilter(input map[string]id.PepIDListPtrs, targetFDR float64, level
 			}
 		}
 
-		// determine the minimal Probability that satisfying the FDR threshold
-		limit := (len(list) - 1)
-
 		// retrieve extract q-value based on level and determine minProb
 		getQvalue := func(item *id.PeptideIdentification, level string) float64 {
 			switch level {
@@ -215,7 +339,10 @@ func PepXMLFDRFilter(input map[string]id.PepIDListPtrs, targetFDR float64, level
 			}
 		}
 
-		for j := 0; j < limit; j++ {
+		// every entry is a candidate, the last one included: a group whose FDR never exceeds
+		// the target keeps all of it, and the second pass of the sequential filter, whose list
+		// ends at the threshold of the first, keeps the entry sitting on that threshold
+		for j := range list {
 			if list[j].Probability < minProbBound {
 				break // early break as list is sorted by Probability descending order
 			}
@@ -276,23 +403,7 @@ func computePepIDQvalue(list id.PepIDListPtrs, level, decoyTag string) {
 	// input list is built from map iteration, so without a tie-breaker the
 	// within-tier order (and therefore the FDR bookkeeping below) can differ
 	// between runs on identical input.
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].Probability != list[j].Probability {
-			return list[i].Probability > list[j].Probability
-		}
-		si := list[i].SpectrumFileName().Str()
-		sj := list[j].SpectrumFileName().Str()
-		if si != sj {
-			return si < sj
-		}
-		if list[i].Peptide != list[j].Peptide {
-			return list[i].Peptide < list[j].Peptide
-		}
-		if list[i].AssumedCharge != list[j].AssumedCharge {
-			return list[i].AssumedCharge < list[j].AssumedCharge
-		}
-		return list[i].Protein < list[j].Protein
-	})
+	sortByProbability(list)
 
 	// Build the Probability -> FDR map using cumulative counts at the END of
 	// each probability tier (i.e. counts over ALL entries with Probability
@@ -862,6 +973,10 @@ func sequentialFDRControl(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion
 	uniqPeps := GetUniquePeptides(extPep)
 	uniqIons := getUniquePeptideIons(extPep)
 
+	if n := scoreAsTheFirstPass(uniqPeps, first.scoredOn); n > 0 {
+		logrus.WithField("peptides", n).Info("Scoring peptides on the PSM the first pass scored them on, which failed the PSM FDR of its group while another form passed in its own")
+	}
+
 	logrus.WithFields(logrus.Fields{
 		"psms":     len(uniqPsms),
 		"peptides": len(uniqPeps),
@@ -896,8 +1011,11 @@ func sequentialFDRControl(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion
 }
 
 // gateByPeptides keeps the PSMs and the ions whose peptide, the stripped sequence of the
-// pepXML, is one of peptides. The FDR thresholds of the PSMs and the ions are computed before
-// this gate, which only removes entries from their lists
+// pepXML, is one of peptides. With group FDR a sequence is scored in the group of its best PSM
+// only, and once it passes there every form of it is kept, whatever its group: a phosphorylated
+// PSM of a sequence that passed unmodified is kept, having passed the PSM FDR of the rare group
+// on its own. The FDR thresholds of the PSMs and the ions are computed before this gate, which
+// only removes entries from their lists
 func gateByPeptides(psms, ions, peptides id.PepIDListPtrs) (id.PepIDListPtrs, id.PepIDListPtrs) {
 
 	passed := make(map[string]struct{}, len(peptides))

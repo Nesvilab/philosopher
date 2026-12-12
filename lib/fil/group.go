@@ -102,6 +102,29 @@ func ParseGroupVariables(spec string) ([]string, error) {
 	return vars, nil
 }
 
+// CheckGroupMethod returns an error when filter cannot run as asked: when group, the value of
+// --group, is not one ParseGroupVariables reads, or when it asks for a group FDR that filter
+// would run with the 2D method, which does not support it. Filter runs the 2D method without
+// --sequential when it is given --2d or a protXML, the 2D method being the default with one.
+// The group FDR runs with --sequential, or without a protXML.
+func CheckGroupMethod(group, protXML string, twoD, sequential bool) error {
+
+	vars, err := ParseGroupVariables(group)
+	if err != nil {
+		return err
+	}
+
+	if len(vars) == 0 || sequential || (!twoD && len(protXML) == 0) {
+		return nil
+	}
+
+	if twoD {
+		return fmt.Errorf("the group FDR (--group %s) does not work with the 2D filter (--2d): use --sequential instead, or remove --group", strings.Join(vars, ","))
+	}
+
+	return fmt.Errorf("the group FDR (--group %s) does not work with the 2D filter, which filter runs when it is given a protXML without --sequential: add --sequential, or remove --group", strings.Join(vars, ","))
+}
+
 // proteinExistence matches the PE= tag of a FASTA header exactly as MSFragger's
 // XMLWriter.patternPE does, so that both read the same Protein Evidence out of a database.
 var proteinExistence = regexp.MustCompile(` PE=(\d+)`)
@@ -146,15 +169,25 @@ func ProteinEvidenceMap(dbBin string) map[string]int32 {
 	return pe
 }
 
-// AssignProteinEvidence gives every PSM the lowest PE= value among the proteins its peptide
-// maps to, the protein of the search hit and the alternative proteins alike. That is the
-// group MSFragger's XMLWriter.getGroup assigns for group_variable = 2. A peptide whose
-// proteins carry no PE= gets id.NoProteinEvidence.
-func AssignProteinEvidence(p id.PepIDListPtrs, pe map[string]int32) {
+// AssignProteinEvidence gives every PSM the lowest PE= value among the target proteins its
+// peptide maps to, the protein of the search hit and the alternative proteins alike. A peptide
+// that maps to a target protein is a target, so a decoy protein it also maps to does not count:
+// its PE= is the one of the target it was reversed from, and would file a peptide found only in
+// a PE=2 target under PE=1 because some reversed PE=1 protein happens to hold the same sequence.
+// A peptide mapping to decoys only takes the lowest PE= among them. Before, every protein counted,
+// the way MSFragger's XMLWriter.getGroup was taken to assign group_variable = 2, so for the
+// peptides a target and a decoy share the two may now differ. decoyTag is the decoy prefix;
+// empty, every protein counts as a target. A peptide whose proteins carry no PE= gets
+// id.NoProteinEvidence.
+func AssignProteinEvidence(p id.PepIDListPtrs, pe map[string]int32, decoyTag string) {
 
 	// the proteins a peptide maps to are the same wherever it was identified, as they are
 	// in MSFragger, which keys its own protein sets by the peptide sequence
 	lowestFor := make(map[string]int32)
+
+	isDecoy := func(protein string) bool {
+		return len(decoyTag) > 0 && strings.HasPrefix(protein, decoyTag)
+	}
 
 	for _, psm := range p {
 
@@ -163,8 +196,18 @@ func AssignProteinEvidence(p id.PepIDListPtrs, pe map[string]int32) {
 			continue
 		}
 
+		hasTarget := !isDecoy(psm.Protein)
+		for protein := range psm.AlternativeProteins {
+			if !isDecoy(protein) {
+				hasTarget = true
+			}
+		}
+
 		lowest := id.NoProteinEvidence
 		consider := func(protein string) {
+			if hasTarget && isDecoy(protein) {
+				return
+			}
 			if v, ok := pe[protein]; ok && (lowest == id.NoProteinEvidence || v < lowest) {
 				lowest = v
 			}

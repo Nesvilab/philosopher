@@ -23,6 +23,12 @@ var filterCmd = &cobra.Command{
 
 		msg.Executing("Filter ", Version)
 
+		// a --group filter cannot run, with a value it cannot read or with the 2D method, has to
+		// stop before anything else, the results of an earlier filter left in the workspace too
+		if e := fil.CheckGroupMethod(m.Filter.Group, m.Filter.Pox, m.Filter.TwoD, m.Filter.Seq); e != nil {
+			msg.Custom(e, "error")
+		}
+
 		// clean, clean, clean
 		os.RemoveAll(sys.PSMBin())
 		os.RemoveAll(sys.PepBin())
@@ -37,10 +43,6 @@ var filterCmd = &cobra.Command{
 		// check file existence
 		if len(m.Filter.Pex) < 1 {
 			msg.InputNotFound(errors.New("you must provide a pepXML file or a folder with one or more files, Run 'philosopher filter --help' for more information"), "fatal")
-		}
-
-		if _, e := fil.ParseGroupVariables(m.Filter.Group); e != nil {
-			msg.Custom(e, "error")
 		}
 
 		if len(m.Filter.Pox) == 0 && m.Filter.Razor {

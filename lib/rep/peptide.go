@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -18,7 +19,10 @@ import (
 	"github.com/Nesvilab/philosopher/lib/msg"
 )
 
-// AssemblePeptideReport reports consist on ion reporting
+// AssemblePeptideReport builds the peptide report from the filtered peptides, pep, and the PSMs
+// of the evidence. pep holds one entry per sequence, the PSM the peptide FDR scored it on. (With
+// --inference and no protXML, filter hands the PSM list over as pep instead, one entry per PSM,
+// as it always has.)
 func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 
 	var pepSeqMap = make(map[string]bool) //is this a decoy
@@ -33,10 +37,20 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 	var nextAA = make(map[string]string)
 	var spectra = make(map[string][]id.SpectrumType)
 	var pepMods = make(map[string][]mod.Modification)
-	var pepClass = make(map[string]string)
 
-	for _, i := range pep {
+	// the Class of a peptide is the group the group FDR filed it under, the group of the entry
+	// the peptide FDR scored it on, its best PSM. The PSMs below would not tell: the last one
+	// seen could be a form of the sequence in any other group. (With the sequential filter that
+	// PSM may have failed the PSM FDR of its group, and the sequence been reported on another
+	// form that passed in its own.) Should pep hold several entries of a sequence, the best one,
+	// in the order the filter sorts them, gives the group
+	var scored = make(map[string]*id.PeptideIdentification)
+
+	for idx, i := range pep {
 		pepSeqMap[i.Peptide] = cla.IsDecoyPSM(i, decoyTag)
+		if best, ok := scored[i.Peptide]; !ok || ranksBefore(&pep[idx], best) {
+			scored[i.Peptide] = &pep[idx]
+		}
 	}
 
 	for _, i := range evi.PSM {
@@ -48,7 +62,6 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 			pepProt[i.Peptide] = i.Protein
 			prevAA[i.Peptide] = i.PrevAA
 			nextAA[i.Peptide] = i.NextAA
-			pepClass[i.Peptide] = i.Class
 
 			if i.Intensity > pepInt[i.Peptide] {
 				pepInt[i.Peptide] = i.Intensity
@@ -96,7 +109,7 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 
 		pep.PrevAA = prevAA[k]
 		pep.NextAA = nextAA[k]
-		pep.Class = pepClass[k]
+		pep.Class = scored[k].Class
 
 		for _, i := range spectra[k] {
 			pep.Spectra[i] = 0
@@ -138,6 +151,33 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 
 	sort.Sort(evi.Peptides)
 
+}
+
+// ranksBefore says whether a comes before b in the order the filter sorts the PSMs of a peptide
+// in: the higher Probability first, then the lower Expectation, a NaN counting as the worst, then
+// the spectrum
+func ranksBefore(a, b *id.PeptideIdentification) bool {
+
+	if a.Probability != b.Probability {
+		return a.Probability > b.Probability
+	}
+
+	if ea, eb := expectationForTies(a), expectationForTies(b); ea != eb {
+		return ea < eb
+	}
+
+	return a.SpectrumFileName().Compare(b.SpectrumFileName()) < 0
+}
+
+// expectationForTies is the Expectation ranksBefore breaks ties on, a NaN taken as +Inf, as the
+// filter takes it
+func expectationForTies(i *id.PeptideIdentification) float64 {
+
+	if math.IsNaN(i.Expectation) {
+		return math.Inf(1)
+	}
+
+	return i.Expectation
 }
 
 // PeptideReport report consist on ion reporting

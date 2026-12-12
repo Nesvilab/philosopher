@@ -653,16 +653,8 @@ func Filter(meta met.Data, p Directives, dir string, data []string) met.Data {
 				meta.Filter.Pex = p.Filter.Pex
 			}
 
-			if len(p.Filter.Pox) == 0 {
-				meta.Filter.Pox = "interact.prot.xml"
-			} else {
-				meta.Filter.Pox = p.Filter.Pox
-			}
-
-			if p.Steps.IntegratedReports == "yes" && len(p.Filter.Pox) == 0 {
-				meta.Filter.Pox = fmt.Sprintf("%s%scombined.prot.xml", top, string(filepath.Separator))
-			} else if p.Steps.IntegratedReports == "no" && !p.Abacus.Protein && len(p.Filter.Pox) == 0 {
-				meta.Filter.Pox = ""
+			meta.Filter.Pox = filterProtXML(p, top)
+			if len(meta.Filter.Pox) == 0 {
 				meta.Filter.Razor = false
 				meta.Filter.TwoD = false
 				meta.Filter.Seq = false
@@ -686,6 +678,41 @@ func Filter(meta met.Data, p Directives, dir string, data []string) met.Data {
 	}
 
 	return meta
+}
+
+// filterProtXML is the protXML the FDR filtering step gives filter, top being the directory the
+// pipeline runs in: the one the directives name, else the combined one with the integrated
+// reports, else none when abacus has no protein report to make either, else the dataset's own.
+func filterProtXML(p Directives, top string) string {
+
+	switch {
+	case len(p.Filter.Pox) > 0:
+		return p.Filter.Pox
+	case p.Steps.IntegratedReports == "yes":
+		return fmt.Sprintf("%s%scombined.prot.xml", top, string(filepath.Separator))
+	case p.Steps.IntegratedReports == "no" && !p.Abacus.Protein:
+		return ""
+	default:
+		return "interact.prot.xml"
+	}
+}
+
+// CheckFDRFiltering returns the error the FDR filtering step of the directives would stop with
+// on its group FDR (fil.CheckGroupMethod), so that the pipeline can stop before its first step:
+// a --group value filter cannot read, or a group FDR with the 2D method. Without a protXML the
+// step runs neither the 2D nor the sequential method.
+func CheckFDRFiltering(p Directives) error {
+
+	if p.Steps.FDRFiltering != "yes" {
+		return nil
+	}
+
+	protXML := filterProtXML(p, "")
+	if len(protXML) == 0 {
+		return fil.CheckGroupMethod(p.Filter.Group, "", false, false)
+	}
+
+	return fil.CheckGroupMethod(p.Filter.Group, protXML, p.Filter.TwoD, p.Filter.Seq)
 }
 
 // Report executes the Report commands

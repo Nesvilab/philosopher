@@ -1,6 +1,7 @@
 package fil
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"github.com/Nesvilab/philosopher/lib/cla"
@@ -12,8 +13,10 @@ import (
 	"github.com/Nesvilab/philosopher/lib/rep"
 	"github.com/Nesvilab/philosopher/lib/sys"
 	"github.com/Nesvilab/philosopher/lib/uti"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -23,6 +26,10 @@ import (
 
 // Run executes the Filter processing
 func Run(f met.Data) met.Data {
+
+	if err := CheckGroupMethod(f.Filter.Group, f.Filter.Pox, f.Filter.TwoD, f.Filter.Seq); err != nil {
+		msg.Custom(err, "error")
+	}
 
 	e := rep.New()
 	var pep id.PepIDList
@@ -91,7 +98,7 @@ func Run(f met.Data) met.Data {
 
 	// the Protein Evidence class goes on every PSM, for the reports to show, whether or not
 	// the group FDR filtering stratifies on it
-	AssignProteinEvidence(pepid, ProteinEvidenceMap(dbBin))
+	AssignProteinEvidence(pepid, ProteinEvidenceMap(dbBin), f.Filter.Tag)
 
 	if grouped {
 		logrus.Info("Stratifying the FDR filtering by ", strings.Join(groupVars, ", "))
@@ -315,6 +322,9 @@ func processPeptideIdentifications(p id.PepIDListPtrs, decoyTag string, psm, pep
 		filteredPeptides, thresholds.peptide = filterByGroup(uniqPeps, peptide, "Peptide", decoyTag, nil)
 		filteredIons, thresholds.ion = filterByGroup(uniqIons, ion, "Ion", decoyTag, nil)
 
+		warnFailedInBestGroup(uniqPeps, filteredPeptides, thresholds, decoyTag)
+		thresholds.scoredOn = failedBestPSMs(uniqPeps, filteredPSM)
+
 	} else {
 
 		var psmThreshold, peptideThreshold, ionThreshold float64
@@ -397,7 +407,7 @@ func ExtractIonsFromPSMs(p id.PepIDListPtrs) map[string]id.PepIDListPtrs {
 
 	// organize id list by score
 	for _, v := range uniqMap {
-		sort.Sort(v)
+		sortByProbability(v)
 	}
 
 	return uniqMap
@@ -414,10 +424,63 @@ func GetUniquePeptides(p id.PepIDListPtrs) map[string]id.PepIDListPtrs {
 
 	// organize id list by score
 	for _, v := range uniqMap {
-		sort.Sort(v)
+		sortByProbability(v)
 	}
 
 	return uniqMap
+}
+
+// compareByProbability orders PSMs by Probability, the best first, PSMs tied on it by Expectation,
+// the lowest first, and PSMs tied on both by spectrum, peptide, charge and protein, so that the
+// order does not depend on the order they came in. The first PSM of a peptide or an ion is the one
+// it is scored on and takes its group from, and the one ion.tsv reports its Expectation and
+// Modified Sequence from; Expectation makes it the PSM the search scored best. The two passes of
+// the sequential filter build their lists in different orders: without this tie-break, a peptide
+// whose best PSMs tie across groups could be filed under one group in the first pass and under
+// another in the second.
+func compareByProbability(a, b *id.PeptideIdentification) int {
+
+	if c := cmp.Compare(b.Probability, a.Probability); c != 0 {
+		return c
+	}
+
+	if c := cmp.Compare(expectationForTies(a), expectationForTies(b)); c != 0 {
+		return c
+	}
+
+	if c := a.SpectrumFileName().Compare(b.SpectrumFileName()); c != 0 {
+		return c
+	}
+
+	if c := strings.Compare(a.Peptide, b.Peptide); c != 0 {
+		return c
+	}
+
+	if c := cmp.Compare(a.AssumedCharge, b.AssumedCharge); c != 0 {
+		return c
+	}
+
+	return strings.Compare(a.Protein, b.Protein)
+}
+
+// expectationForTies is the Expectation compareByProbability breaks ties on. A NaN counts as the
+// worst, +Inf: cmp.Compare would put it before every number, and the tie would go to a PSM whose
+// Expectation is not a number
+func expectationForTies(i *id.PeptideIdentification) float64 {
+
+	if math.IsNaN(i.Expectation) {
+		return math.Inf(1)
+	}
+
+	return i.Expectation
+}
+
+// sortByProbability sorts PSMs in compareByProbability order. That order leaves no two PSMs of
+// a list tied, so it needs no stable sort to come out the same whatever the input order, and the
+// comparison builds no string: it runs on the list of every peptide and ion, where ties on
+// Probability are common
+func sortByProbability(list id.PepIDListPtrs) {
+	slices.SortFunc(list, compareByProbability)
 }
 
 // ReadProtXMLInput reads one or more fies and organize the data into PSM list
