@@ -13,6 +13,7 @@ import (
 	"github.com/Nesvilab/philosopher/lib/rep"
 	"github.com/Nesvilab/philosopher/lib/sys"
 	"github.com/Nesvilab/philosopher/lib/uti"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -425,15 +426,21 @@ func GetUniquePeptides(p id.PepIDListPtrs) map[string]id.PepIDListPtrs {
 	return uniqMap
 }
 
-// compareByProbability orders PSMs by Probability, the best first, and PSMs tied on it by spectrum,
-// peptide, charge and protein, so that the order does not depend on the order they came in. The
-// first PSM of a peptide or an ion is the one it is scored on and takes its group from, and the
-// two passes of the sequential filter build their lists in different orders: without this
-// tie-break, a peptide whose best PSMs tie across groups could be filed under one group in the
-// first pass and under another in the second.
+// compareByProbability orders PSMs by Probability, the best first, PSMs tied on it by Expectation,
+// the lowest first, and PSMs tied on both by spectrum, peptide, charge and protein, so that the
+// order does not depend on the order they came in. The first PSM of a peptide or an ion is the one
+// it is scored on and takes its group from, and the one ion.tsv reports its Expectation and
+// Modified Sequence from; Expectation makes it the PSM the search scored best. The two passes of
+// the sequential filter build their lists in different orders: without this tie-break, a peptide
+// whose best PSMs tie across groups could be filed under one group in the first pass and under
+// another in the second.
 func compareByProbability(a, b *id.PeptideIdentification) int {
 
 	if c := cmp.Compare(b.Probability, a.Probability); c != 0 {
+		return c
+	}
+
+	if c := cmp.Compare(expectationForTies(a), expectationForTies(b)); c != 0 {
 		return c
 	}
 
@@ -450,6 +457,18 @@ func compareByProbability(a, b *id.PeptideIdentification) int {
 	}
 
 	return strings.Compare(a.Protein, b.Protein)
+}
+
+// expectationForTies is the Expectation compareByProbability breaks ties on. A NaN counts as the
+// worst, +Inf: cmp.Compare would put it before every number, and the tie would go to a PSM whose
+// Expectation is not a number
+func expectationForTies(i *id.PeptideIdentification) float64 {
+
+	if math.IsNaN(i.Expectation) {
+		return math.Inf(1)
+	}
+
+	return i.Expectation
 }
 
 // sortByProbability sorts PSMs in compareByProbability order. That order leaves no two PSMs of

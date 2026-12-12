@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -47,7 +48,7 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 
 	for idx, i := range pep {
 		pepSeqMap[i.Peptide] = cla.IsDecoyPSM(i, decoyTag)
-		if best, ok := scored[i.Peptide]; !ok || i.Probability > best.Probability || (i.Probability == best.Probability && i.SpectrumFileName().Compare(best.SpectrumFileName()) < 0) {
+		if best, ok := scored[i.Peptide]; !ok || ranksBefore(&pep[idx], best) {
 			scored[i.Peptide] = &pep[idx]
 		}
 	}
@@ -150,6 +151,33 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 
 	sort.Sort(evi.Peptides)
 
+}
+
+// ranksBefore says whether a comes before b in the order the filter sorts the PSMs of a peptide
+// in: the higher Probability first, then the lower Expectation, a NaN counting as the worst, then
+// the spectrum
+func ranksBefore(a, b *id.PeptideIdentification) bool {
+
+	if a.Probability != b.Probability {
+		return a.Probability > b.Probability
+	}
+
+	if ea, eb := expectationForTies(a), expectationForTies(b); ea != eb {
+		return ea < eb
+	}
+
+	return a.SpectrumFileName().Compare(b.SpectrumFileName()) < 0
+}
+
+// expectationForTies is the Expectation ranksBefore breaks ties on, a NaN taken as +Inf, as the
+// filter takes it
+func expectationForTies(i *id.PeptideIdentification) float64 {
+
+	if math.IsNaN(i.Expectation) {
+		return math.Inf(1)
+	}
+
+	return i.Expectation
 }
 
 // PeptideReport report consist on ion reporting

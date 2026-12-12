@@ -1,6 +1,7 @@
 package rep
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -11,8 +12,8 @@ import (
 // on, the group it was filed under. It used to be the group of whichever PSM of the sequence came
 // last, a form of the sequence in any other group. Should the filtered list hold several entries
 // of a sequence, as the PSM list --inference hands over does, the best one gives the group, in
-// whatever order they come, and a tie goes to the first spectrum, the order the filter sorts PSMs
-// in.
+// whatever order they come: a tie on Probability goes to the lower Expectation, a NaN counting as
+// the worst, and a tie on both to the first spectrum, the order the filter sorts PSMs in.
 func TestAssemblePeptideReport_ClassIsTheGroupOfTheScoredEntry(t *testing.T) {
 
 	pep := id.PepIDList{
@@ -25,6 +26,12 @@ func TestAssemblePeptideReport_ClassIsTheGroupOfTheScoredEntry(t *testing.T) {
 		// two entries of one sequence, tied
 		{Spectrum: "run.7.7.2", SpectrumFile: "run", Peptide: "TIEDK", Protein: "sp|P1|A_HUMAN", Class: "Mods=unmodified", Probability: 0.95},
 		{Spectrum: "run.6.6.2", SpectrumFile: "run", Peptide: "TIEDK", Protein: "sp|P1|A_HUMAN", Class: "Mods=common", Probability: 0.95},
+		// two entries of one sequence tied on Probability, the later spectrum the better Expectation
+		{Spectrum: "run.10.10.2", SpectrumFile: "run", Peptide: "BESTEXPK", Protein: "sp|P1|A_HUMAN", Class: "Mods=common", Probability: 0.95, Expectation: 0.05},
+		{Spectrum: "run.11.11.2", SpectrumFile: "run", Peptide: "BESTEXPK", Protein: "sp|P1|A_HUMAN", Class: "Mods=unmodified", Probability: 0.95, Expectation: 0.01},
+		// two entries of one sequence tied on Probability, the earlier spectrum's Expectation NaN
+		{Spectrum: "run.12.12.2", SpectrumFile: "run", Peptide: "NANEXPK", Protein: "sp|P1|A_HUMAN", Class: "Mods=common", Probability: 0.95, Expectation: math.NaN()},
+		{Spectrum: "run.13.13.2", SpectrumFile: "run", Peptide: "NANEXPK", Protein: "sp|P1|A_HUMAN", Class: "Mods=unmodified", Probability: 0.95, Expectation: 0.5},
 	}
 
 	psms := PSMEvidenceList{
@@ -38,6 +45,10 @@ func TestAssemblePeptideReport_ClassIsTheGroupOfTheScoredEntry(t *testing.T) {
 		{Spectrum: "run.7.7.2", SpectrumFile: "run", Peptide: "TIEDK", Protein: "sp|P1|A_HUMAN", Class: "Mods=unmodified", Probability: 0.95},
 		{Spectrum: "run.8.8.2", SpectrumFile: "run", Peptide: "MULTIK", Protein: "sp|P1|A_HUMAN", Class: "Mods=rare", Probability: 0.99},
 		{Spectrum: "run.9.9.2", SpectrumFile: "run", Peptide: "MULTIK", Protein: "sp|P1|A_HUMAN", Class: "Mods=unmodified", Probability: 0.90},
+		{Spectrum: "run.10.10.2", SpectrumFile: "run", Peptide: "BESTEXPK", Protein: "sp|P1|A_HUMAN", Class: "Mods=common", Probability: 0.95, Expectation: 0.05},
+		{Spectrum: "run.11.11.2", SpectrumFile: "run", Peptide: "BESTEXPK", Protein: "sp|P1|A_HUMAN", Class: "Mods=unmodified", Probability: 0.95, Expectation: 0.01},
+		{Spectrum: "run.12.12.2", SpectrumFile: "run", Peptide: "NANEXPK", Protein: "sp|P1|A_HUMAN", Class: "Mods=common", Probability: 0.95, Expectation: math.NaN()},
+		{Spectrum: "run.13.13.2", SpectrumFile: "run", Peptide: "NANEXPK", Protein: "sp|P1|A_HUMAN", Class: "Mods=unmodified", Probability: 0.95, Expectation: 0.5},
 	}
 
 	want := map[string]string{
@@ -46,6 +57,8 @@ func TestAssemblePeptideReport_ClassIsTheGroupOfTheScoredEntry(t *testing.T) {
 		"NOGROUPK":   "",
 		"MULTIK":     "Mods=rare",
 		"TIEDK":      "Mods=common",
+		"BESTEXPK":   "Mods=unmodified",
+		"NANEXPK":    "Mods=unmodified",
 	}
 
 	// the entries as they come, and reversed

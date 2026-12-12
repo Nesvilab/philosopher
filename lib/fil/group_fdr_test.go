@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -293,6 +294,34 @@ func TestRepresentativeIndependentOfInputOrder(t *testing.T) {
 			if ion[0] != b {
 				t.Errorf("ion scored on %s, want %s", ion[0].Spectrum, b.Spectrum)
 			}
+		}
+	}
+}
+
+// Of PSMs tied on Probability, a peptide and an ion are scored on the one the search scored best,
+// the lowest Expectation, whatever the order of the spectra; ion.tsv reports that PSM's Expectation
+// and Modified Sequence. Here the later spectrum has the better Expectation and a different site.
+func TestRepresentativeIsTheBestScoredOfATie(t *testing.T) {
+
+	worse := &id.PeptideIdentification{Spectrum: "run.1.1.2", SpectrumFile: "run", Peptide: "HIMGQNVADYMR", ModifiedPeptide: "HIM[147]GQNVADYMR", AssumedCharge: 2, CalcNeutralPepMass: 1000, Probability: 0.9997, Expectation: 2e-5}
+	better := &id.PeptideIdentification{Spectrum: "run.2.2.2", SpectrumFile: "run", Peptide: "HIMGQNVADYMR", ModifiedPeptide: "HIMGQNVADYM[147]R", AssumedCharge: 2, CalcNeutralPepMass: 1000, Probability: 0.9997, Expectation: 3e-7}
+
+	for _, order := range []id.PepIDListPtrs{{worse, better}, {better, worse}} {
+		if got := GetUniquePeptides(order)["HIMGQNVADYMR"][0]; got != better {
+			t.Errorf("peptide scored on %s, want %s, the lower Expectation", got.Spectrum, better.Spectrum)
+		}
+		for _, ion := range ExtractIonsFromPSMs(order) {
+			if ion[0] != better {
+				t.Errorf("ion scored on %s, want %s, the lower Expectation", ion[0].Spectrum, better.Spectrum)
+			}
+		}
+	}
+
+	// an Expectation that is not a number counts as the worst
+	notANumber := &id.PeptideIdentification{Spectrum: "run.0.0.2", SpectrumFile: "run", Peptide: "HIMGQNVADYMR", ModifiedPeptide: "HIM[147]GQNVADYMR", AssumedCharge: 2, CalcNeutralPepMass: 1000, Probability: 0.9997, Expectation: math.NaN()}
+	for _, order := range []id.PepIDListPtrs{{notANumber, worse}, {worse, notANumber}} {
+		if got := GetUniquePeptides(order)["HIMGQNVADYMR"][0]; got != worse {
+			t.Errorf("peptide scored on %s, want %s, whose Expectation is a number", got.Spectrum, worse.Spectrum)
 		}
 	}
 }
