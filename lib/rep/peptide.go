@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,10 +35,21 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 	var nextAA = make(map[string]string)
 	var spectra = make(map[string][]id.SpectrumType)
 	var pepMods = make(map[string][]mod.Modification)
-	var pepClass = make(map[string]string)
+
+	// the Class of a peptide is the group it passed the peptide FDR in, read off the filtered
+	// peptides: one entry per group with group FDR, so a sequence that passed in several
+	// groups lists them all. Its PSMs would not tell: the last one seen could belong to a group
+	// the peptide never passed in
+	var pepClasses = make(map[string]map[string]struct{})
 
 	for _, i := range pep {
 		pepSeqMap[i.Peptide] = cla.IsDecoyPSM(i, decoyTag)
+		if len(i.Class) > 0 {
+			if pepClasses[i.Peptide] == nil {
+				pepClasses[i.Peptide] = make(map[string]struct{})
+			}
+			pepClasses[i.Peptide][i.Class] = struct{}{}
+		}
 	}
 
 	for _, i := range evi.PSM {
@@ -48,7 +61,6 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 			pepProt[i.Peptide] = i.Protein
 			prevAA[i.Peptide] = i.PrevAA
 			nextAA[i.Peptide] = i.NextAA
-			pepClass[i.Peptide] = i.Class
 
 			if i.Intensity > pepInt[i.Peptide] {
 				pepInt[i.Peptide] = i.Intensity
@@ -96,7 +108,7 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 
 		pep.PrevAA = prevAA[k]
 		pep.NextAA = nextAA[k]
-		pep.Class = pepClass[k]
+		pep.Class = strings.Join(slices.Sorted(maps.Keys(pepClasses[k])), ", ")
 
 		for _, i := range spectra[k] {
 			pep.Spectra[i] = 0

@@ -106,7 +106,7 @@ func TestAssignProteinEvidence(t *testing.T) {
 		{Peptide: "EEEEK", Protein: "rev_sp|P1|ONE", AlternativeProteins: map[string]string{}},
 	}
 
-	AssignProteinEvidence(psms, pe)
+	AssignProteinEvidence(psms, pe, "rev_")
 
 	want := []int32{1, 2, id.NoProteinEvidence, 1}
 	for i := range psms {
@@ -125,7 +125,7 @@ func TestAssignProteinEvidenceWithoutDatabase(t *testing.T) {
 
 	psms := id.PepIDListPtrs{{Peptide: "AAAAK", Protein: "sp|P1|ONE"}}
 
-	AssignProteinEvidence(psms, nil)
+	AssignProteinEvidence(psms, nil, "rev_")
 
 	if psms[0].ProteinEvidence != id.NoProteinEvidence {
 		t.Errorf("ProteinEvidence = %d, want %d", psms[0].ProteinEvidence, id.NoProteinEvidence)

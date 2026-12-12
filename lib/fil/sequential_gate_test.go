@@ -47,7 +47,7 @@ func TestSequentialFDRControl_PeptideGate(t *testing.T) {
 	// a peptide below the decoys: 3/201 PSMs and 3/61 ions pass a 5% FDR, 3/21 peptides do not.
 	// It is the only peptide of protein P2
 	add("WEAKPEPK", "sp|P2|B_HUMAN", 2, 0.8)
-	// the lowest entry, which the threshold never reaches
+	// a decoy at the bottom of the list
 	add("KEDITPEPZZR", "rev_sp|P1|A_HUMAN", 2, 0.1)
 	decoyPeptides = append(decoyPeptides, "KEDITPEPZZR")
 
