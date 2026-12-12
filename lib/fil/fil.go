@@ -27,6 +27,10 @@ import (
 // Run executes the Filter processing
 func Run(f met.Data) met.Data {
 
+	if err := CheckGroupMethod(f.Filter.Group, f.Filter.Pox, f.Filter.TwoD, f.Filter.Seq); err != nil {
+		msg.Custom(err, "error")
+	}
+
 	e := rep.New()
 	var pep id.PepIDList
 	var pro id.ProtIDList

@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Nesvilab/philosopher/lib/fil"
 	"github.com/Nesvilab/philosopher/lib/met"
 	"github.com/Nesvilab/philosopher/lib/msg"
 	"github.com/Nesvilab/philosopher/lib/pip"
@@ -59,12 +58,11 @@ var pipelineCmd = &cobra.Command{
 			msg.ReadFile(e, "fatal")
 		}
 
-		// the filter step reads the group FDR variables, and a value it cannot read has to
-		// stop the pipeline here rather than once the search and the validation have run
-		if p.Steps.FDRFiltering == "yes" {
-			if _, e := fil.ParseGroupVariables(p.Filter.Group); e != nil {
-				msg.Custom(e, "error")
-			}
+		// the filter step reads the group FDR variables, and a value it cannot read, or a group
+		// FDR with the 2D method, has to stop the pipeline here rather than once the search and
+		// the validation have run
+		if e := pip.CheckFDRFiltering(p); e != nil {
+			msg.Custom(e, "error")
 		}
 
 		if len(args) < 1 {

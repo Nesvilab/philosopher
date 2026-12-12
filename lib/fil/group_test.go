@@ -55,6 +55,45 @@ func TestParseGroupVariables(t *testing.T) {
 	}
 }
 
+// The group FDR does not work with the 2D filter, which filter runs with --2d, or with a protXML
+// and no --sequential; --sequential wins over --2d, as Run has it. Asked for together, filter
+// stops before it does anything.
+func TestCheckGroupMethod(t *testing.T) {
+
+	tests := []struct {
+		name       string
+		group      string
+		protXML    string
+		twoD, seq  bool
+		wantErr    bool
+		errMention string
+	}{
+		{name: "no group, 2D", protXML: "p.prot.xml", twoD: true},
+		{name: "group none, 2D", group: "none", protXML: "p.prot.xml", twoD: true},
+		{name: "group, --2d", group: "mods", protXML: "p.prot.xml", twoD: true, wantErr: true, errMention: "--2d"},
+		{name: "group, --2d without a protXML", group: "mods", twoD: true, wantErr: true, errMention: "--2d"},
+		{name: "group, a protXML and no method", group: "ntt,pe", protXML: "p.prot.xml", wantErr: true, errMention: "protXML"},
+		{name: "group, --sequential", group: "mods", protXML: "p.prot.xml", seq: true},
+		{name: "group, --sequential and --2d", group: "mods", protXML: "p.prot.xml", twoD: true, seq: true},
+		{name: "group, no protXML and no method", group: "mods"},
+		{name: "unreadable group", group: "true", protXML: "p.prot.xml", seq: true, wantErr: true, errMention: "boolean"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+
+			err := CheckGroupMethod(tt.group, tt.protXML, tt.twoD, tt.seq)
+
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("CheckGroupMethod(%q, %q, %v, %v) error = %v, wantErr %v", tt.group, tt.protXML, tt.twoD, tt.seq, err, tt.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), tt.errMention) {
+				t.Errorf("error %q does not mention %q", err, tt.errMention)
+			}
+		})
+	}
+}
+
 // the PE= tag is read as MSFragger's XMLWriter.patternPE reads it: a space, PE=, digits
 func TestProteinExistencePattern(t *testing.T) {
 

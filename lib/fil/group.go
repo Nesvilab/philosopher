@@ -102,6 +102,29 @@ func ParseGroupVariables(spec string) ([]string, error) {
 	return vars, nil
 }
 
+// CheckGroupMethod returns an error when filter cannot run as asked: when group, the value of
+// --group, is not one ParseGroupVariables reads, or when it asks for a group FDR that filter
+// would run with the 2D method, which does not support it. Filter runs the 2D method without
+// --sequential when it is given --2d or a protXML, the 2D method being the default with one.
+// The group FDR runs with --sequential, or without a protXML.
+func CheckGroupMethod(group, protXML string, twoD, sequential bool) error {
+
+	vars, err := ParseGroupVariables(group)
+	if err != nil {
+		return err
+	}
+
+	if len(vars) == 0 || sequential || (!twoD && len(protXML) == 0) {
+		return nil
+	}
+
+	if twoD {
+		return fmt.Errorf("the group FDR (--group %s) does not work with the 2D filter (--2d): use --sequential instead, or remove --group", strings.Join(vars, ","))
+	}
+
+	return fmt.Errorf("the group FDR (--group %s) does not work with the 2D filter, which filter runs when it is given a protXML without --sequential: add --sequential, or remove --group", strings.Join(vars, ","))
+}
+
 // proteinExistence matches the PE= tag of a FASTA header exactly as MSFragger's
 // XMLWriter.patternPE does, so that both read the same Protein Evidence out of a database.
 var proteinExistence = regexp.MustCompile(` PE=(\d+)`)

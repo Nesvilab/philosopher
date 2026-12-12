@@ -17,14 +17,18 @@ Release notes for Philosopher v5.2.0
   Da is common when '--mods' names a modification of that mass and rare when none does. It is
   how a labile modification, a glycan above all, reaches the stratification, since such a mass
   stays on the precursor instead of being written on a residue.
-- Stratify the sequential and two-dimensional filters by group as well, so that group FDR is no
-  longer undone by the second pass.
+- Stratify the sequential filter by group as well, so that group FDR is no longer undone by the
+  second pass.
+- The group FDR does not work with the 2D filter: 'filter --group' with '--2d', or with a
+  protXML and no '--sequential', which runs the 2D filter, stops with an error before it does
+  anything, the results of an earlier filter in the workspace included.
 - Warn about a group too small for the FDR it is filtered at: one holding no decoy, and one
   holding fewer targets than a single decoy needs for the estimate to stay within the target
   FDR, a hundred of them at 1%. The group is still filtered on its own.
 - 'pipeline' reads the group FDR variables when it reads the configuration file, and stops there
-  rather than at the filter step when it cannot; 'group: false', the boolean an earlier
-  configuration file carries, goes on asking for no grouping.
+  rather than at the filter step when it cannot, or when its FDR filtering step would run them
+  with the 2D filter; 'group: false', the boolean an earlier configuration file carries, goes on
+  asking for no grouping.
 - Rebuild the embedded pipeline configuration template, so that 'pipeline --print' emits the
   'group' and 'mods' keys of the FDR filtering step.
 - With group FDR a peptide is the stripped sequence, as without it: the peptide FDR scores a
@@ -36,9 +40,8 @@ Release notes for Philosopher v5.2.0
   as the first pass did, on its best PSM, even when that PSM failed the PSM FDR of its group and
   only another form of the sequence reached the second pass.
 - Warn about the sequences the peptide FDR rejects in the group of their best PSM although
-  another of their forms clears the PSM and peptide thresholds of its own group. Unless the 2D
-  filter, which estimates the FDR anew, accepts it, such a sequence has no row in peptide.tsv,
-  and the sequential filter removes its PSMs and ions as well.
+  another of their forms clears the PSM and peptide thresholds of its own group. Such a sequence
+  has no row in peptide.tsv, and the sequential filter removes its PSMs and ions as well.
 - peptide.tsv takes 'Class' from the PSM the peptide FDR scored the sequence on, the group it was
   filed under, rather than from whichever of its PSMs it read last. Without '--group', where
   'Class' is the group attribute of the pepXML when the search wrote one, it is likewise that of
