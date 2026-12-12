@@ -852,7 +852,7 @@ func sequentialFDRControl(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion
 
 	logrus.WithFields(logrus.Fields{
 		"psms":     len(uniqPsms),
-		"peptides": len(uniqPeps),
+		"peptides": sequenceCount(extPep),
 		"ions":     len(uniqIons),
 	}).Info("Applying sequential FDR estimation")
 
@@ -945,7 +945,7 @@ func twoDFDRFilter(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion float6
 
 	logrus.WithFields(logrus.Fields{
 		"psms":     len(uniqPsms),
-		"peptides": len(uniqPeps),
+		"peptides": sequenceCount(extPep),
 		"ions":     len(uniqIons),
 	}).Info("Second filtering results")
 

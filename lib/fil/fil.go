@@ -1,6 +1,7 @@
 package fil
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"github.com/Nesvilab/philosopher/lib/cla"
@@ -14,6 +15,7 @@ import (
 	"github.com/Nesvilab/philosopher/lib/uti"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -175,7 +177,7 @@ func Run(f met.Data) met.Data {
 
 	var pept id.PepIDList
 	pept.Restore("pep")
-	e.AssemblePeptideReport(pept, f.Filter.Tag)
+	e.AssemblePeptideReport(pept, f.Filter.Tag, grouped)
 	pept = nil
 
 	// evaluate modifications in data set
@@ -448,6 +450,18 @@ func peptidesForFDR(p id.PepIDListPtrs, grouped bool) map[string]id.PepIDListPtr
 	return uniqMap
 }
 
+// sequenceCount counts the stripped sequences of p, the unit the logs count peptides in whether
+// or not the peptide FDR is grouped
+func sequenceCount(p id.PepIDListPtrs) int {
+
+	seen := make(map[string]struct{})
+	for _, i := range p {
+		seen[i.Peptide] = struct{}{}
+	}
+
+	return len(seen)
+}
+
 // peptideKey names the peptide a PSM counts towards at the peptide level: its stripped sequence,
 // and with group FDR also the group AssignGroups labelled it with.
 func peptideKey(i *id.PeptideIdentification, grouped bool) string {
@@ -459,37 +473,39 @@ func peptideKey(i *id.PeptideIdentification, grouped bool) string {
 	return i.Peptide + "#" + i.Class
 }
 
-// lessByProbability orders PSMs by Probability, the best first, and PSMs tied on it by spectrum,
+// compareByProbability orders PSMs by Probability, the best first, and PSMs tied on it by spectrum,
 // peptide, charge and protein, so that the order does not depend on the order they came in. The
 // first PSM of a peptide or an ion is the one it is scored on and takes its group from, and the
 // two passes of the sequential filter build their lists in different orders: without this
 // tie-break, a peptide whose best PSMs tie across groups could be filed under one group in the
 // first pass and under another in the second.
-func lessByProbability(a, b *id.PeptideIdentification) bool {
+func compareByProbability(a, b *id.PeptideIdentification) int {
 
-	if a.Probability != b.Probability {
-		return a.Probability > b.Probability
+	if c := cmp.Compare(b.Probability, a.Probability); c != 0 {
+		return c
 	}
 
-	sa, sb := a.SpectrumFileName().Str(), b.SpectrumFileName().Str()
-	if sa != sb {
-		return sa < sb
+	if c := a.SpectrumFileName().Compare(b.SpectrumFileName()); c != 0 {
+		return c
 	}
 
-	if a.Peptide != b.Peptide {
-		return a.Peptide < b.Peptide
+	if c := strings.Compare(a.Peptide, b.Peptide); c != 0 {
+		return c
 	}
 
-	if a.AssumedCharge != b.AssumedCharge {
-		return a.AssumedCharge < b.AssumedCharge
+	if c := cmp.Compare(a.AssumedCharge, b.AssumedCharge); c != 0 {
+		return c
 	}
 
-	return a.Protein < b.Protein
+	return strings.Compare(a.Protein, b.Protein)
 }
 
-// sortByProbability sorts PSMs in lessByProbability order
+// sortByProbability sorts PSMs in compareByProbability order. That order leaves no two PSMs of
+// a list tied, so it needs no stable sort to come out the same whatever the input order, and the
+// comparison builds no string: it runs on the list of every peptide and ion, where ties on
+// Probability are common
 func sortByProbability(list id.PepIDListPtrs) {
-	sort.SliceStable(list, func(i, j int) bool { return lessByProbability(list[i], list[j]) })
+	slices.SortFunc(list, compareByProbability)
 }
 
 // ReadProtXMLInput reads one or more fies and organize the data into PSM list

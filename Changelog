@@ -4,9 +4,11 @@ Release notes for Philosopher v5.2.0
   variables to stratify by, one or more of 'ntt' (number of enzymatic termini), 'pe' (Protein
   Evidence) and 'mods' (modification profile), and applies the stratification at the PSM,
   peptide and ion levels. Philosopher computes the number of enzymatic termini and the Protein
-  Evidence itself, matching MSFragger's group_variable, so the search no longer has to set one.
+  Evidence itself, so the search no longer has to set MSFragger's group_variable.
 - Add a 'Protein Evidence Class' column to psm.tsv: the lowest PE= of the FASTA headers of the
-  proteins the peptide maps to, or NA when none of them carries one.
+  target proteins the peptide maps to (of its decoy proteins for a decoy-only peptide), or NA
+  when none of them carries one. A peptide a target and a decoy share takes the PE of the
+  target, where MSFragger's group_variable counts the decoy's as well.
 - Remove 'filter --delta'; remove the boolean form of 'filter --group', which stratified on the
   group attribute MSFragger wrote into the pepXML. 'filter --mods' is now the list of
   modifications '--group mods' counts as common, and no longer stratifies on its own.
@@ -25,6 +27,19 @@ Release notes for Philosopher v5.2.0
   configuration file carries, goes on asking for no grouping.
 - Rebuild the embedded pipeline configuration template, so that 'pipeline --print' emits the
   'group' and 'mods' keys of the FDR filtering step.
+- With group FDR a peptide is a sequence within a group: a sequence identified both unmodified
+  and phosphorylated is a peptide of the unmodified group and another of the rare one, each
+  scored on its best PSM of that group, and the sequential filter keeps a PSM or an ion only if
+  the peptide of its own group passed. A phosphopeptide no longer reaches the reports on the
+  strength of its unmodified form. peptide.tsv lists in 'Class' every group the sequence passed
+  in, and takes its Probability and Qvalue from the best of them.
+- Fix the FDR filter never evaluating the last entry of a list: a group whose FDR stays within
+  the target lost its lowest entry, and the second pass of the sequential filter lost the entry
+  sitting on the threshold of the first, so that with '--prot 1' the two passes disagreed.
+- Break ties on probability by spectrum, peptide, charge and protein, so the group a peptide or
+  an ion takes from its best PSM no longer depends on the input order or differs between the two
+  passes of the sequential filter.
+- The thin-group warning is printed in the first pass only.
 
 
 Release notes for Philosopher v5.1.2

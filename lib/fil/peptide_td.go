@@ -12,7 +12,8 @@ import (
 )
 
 // PeptideTargetDecoyFile is the file filter writes to the workspace with every peptide of the
-// first-pass peptide FDR, so that IonQuant can compute a peptide FDR across experiments
+// search, one per stripped sequence, so that IonQuant can compute a peptide FDR across
+// experiments
 const PeptideTargetDecoyFile = "peptide_target_decoy.parquet"
 
 // peptideTargetDecoyRow is one row of PeptideTargetDecoyFile. The field order is the column order
@@ -23,10 +24,12 @@ type peptideTargetDecoyRow struct {
 }
 
 // writePeptideTargetDecoy writes one row per peptide of peptides, the groups GetUniquePeptides
-// gives, to path. A row holds the Probability and the decoy status of the PSM the peptide FDR
-// scores the peptide on, the first one of its group, so the rows are the targets and decoys that
-// PepXMLFDRFilter counts at the peptide level. The rows are sorted by peptide. It returns the
-// numbers of target and decoy rows
+// gives, to path. A row holds the Probability and the decoy status of the best PSM of the
+// stripped sequence, the first one of its group. Without group FDR these are the PSMs the
+// peptide FDR scores the peptides on, so the rows are the targets and decoys PepXMLFDRFilter
+// counts at the peptide level; with group FDR that FDR counts a sequence once in each group,
+// and the rows stay one per sequence. The rows are sorted by peptide. It returns the numbers of
+// target and decoy rows
 func writePeptideTargetDecoy(peptides map[string]id.PepIDListPtrs, decoyTag, path string) (targets, decoys int, err error) {
 
 	rows := make([]peptideTargetDecoyRow, 0, len(peptides))

@@ -20,8 +20,10 @@ import (
 	"github.com/Nesvilab/philosopher/lib/msg"
 )
 
-// AssemblePeptideReport reports consist on ion reporting
-func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
+// AssemblePeptideReport builds the peptide report from the filtered peptides, pep, and the PSMs
+// of the evidence. grouped says the peptides passed a group FDR, in which pep holds one entry per
+// group a sequence passed in
+func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string, grouped bool) {
 
 	var pepSeqMap = make(map[string]bool) //is this a decoy
 	var pepCSMap = make(map[string][]uint8)
@@ -42,13 +44,22 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 	// the peptide never passed in
 	var pepClasses = make(map[string]map[string]struct{})
 
-	for _, i := range pep {
+	// with group FDR the Probability and the Qvalue of a peptide are those of the best group it
+	// passed in, the entry the peptide FDR scored: a PSM of the same sequence in a group where
+	// the peptide failed carries that group's q-value, and without the sequential filter's gate
+	// it can still be among the PSMs below and outscore the groups that passed
+	var passed = make(map[string]*id.PeptideIdentification)
+
+	for idx, i := range pep {
 		pepSeqMap[i.Peptide] = cla.IsDecoyPSM(i, decoyTag)
 		if len(i.Class) > 0 {
 			if pepClasses[i.Peptide] == nil {
 				pepClasses[i.Peptide] = make(map[string]struct{})
 			}
 			pepClasses[i.Peptide][i.Class] = struct{}{}
+		}
+		if best, ok := passed[i.Peptide]; !ok || i.Probability > best.Probability || (i.Probability == best.Probability && i.PeptideQvalue < best.PeptideQvalue) {
+			passed[i.Peptide] = &pep[idx]
 		}
 	}
 
@@ -82,11 +93,18 @@ func (evi *Evidence) AssemblePeptideReport(pep id.PepIDList, decoyTag string) {
 
 		}
 
-		if i.Probability > bestProb[i.Peptide] {
+		if !grouped && i.Probability > bestProb[i.Peptide] {
 			bestProb[i.Peptide] = i.Probability
 			bestQvalue[i.Peptide] = i.PeptideQvalue
 		}
 
+	}
+
+	if grouped {
+		for k, i := range passed {
+			bestProb[k] = i.Probability
+			bestQvalue[k] = i.PeptideQvalue
+		}
 	}
 
 	evi.Peptides = make(PeptideEvidenceList, len(pepSeqMap))

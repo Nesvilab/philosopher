@@ -146,15 +146,15 @@ func ProteinEvidenceMap(dbBin string) map[string]int32 {
 	return pe
 }
 
-// AssignProteinEvidence gives every PSM the lowest PE= value among the proteins its peptide
-// maps to, the protein of the search hit and the alternative proteins alike, as MSFragger's
-// XMLWriter.getGroup does for group_variable = 2. A peptide that maps to a target protein is a
-// target, so only its target proteins count: a decoy protein it also maps to, whose PE= is the
-// one of the target it was reversed from, would otherwise file a peptide found only in a PE=2
-// target under PE=1 because some reversed PE=1 protein happens to hold the same sequence. A
-// peptide mapping to decoys only takes the lowest PE= among them. decoyTag is the decoy prefix;
-// empty, every protein counts as a target. A peptide whose proteins carry no PE= gets
-// id.NoProteinEvidence.
+// AssignProteinEvidence gives every PSM the lowest PE= value among the target proteins its
+// peptide maps to, the protein of the search hit and the alternative proteins alike. A peptide
+// that maps to a target protein is a target, so a decoy protein it also maps to does not count:
+// its PE= is the one of the target it was reversed from, and would file a peptide found only in
+// a PE=2 target under PE=1 because some reversed PE=1 protein happens to hold the same sequence.
+// A peptide mapping to decoys only takes the lowest PE= among them. This departs on purpose from
+// MSFragger's XMLWriter.getGroup for group_variable = 2, which counts the decoy proteins as well,
+// for the peptides a target and a decoy share. decoyTag is the decoy prefix; empty, every protein
+// counts as a target. A peptide whose proteins carry no PE= gets id.NoProteinEvidence.
 func AssignProteinEvidence(p id.PepIDListPtrs, pe map[string]int32, decoyTag string) {
 
 	// the proteins a peptide maps to are the same wherever it was identified, as they are
