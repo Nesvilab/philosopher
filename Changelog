@@ -27,12 +27,16 @@ Release notes for Philosopher v5.2.0
   configuration file carries, goes on asking for no grouping.
 - Rebuild the embedded pipeline configuration template, so that 'pipeline --print' emits the
   'group' and 'mods' keys of the FDR filtering step.
-- With group FDR a peptide is a sequence within a group: a sequence identified both unmodified
-  and phosphorylated is a peptide of the unmodified group and another of the rare one, each
-  scored on its best PSM of that group, and the sequential filter keeps a PSM or an ion only if
-  the peptide of its own group passed. A phosphopeptide no longer reaches the reports on the
-  strength of its unmodified form. peptide.tsv lists in 'Class' every group the sequence passed
-  the peptide FDR in, and takes its Probability and Qvalue from the best of them.
+- With group FDR a peptide is the stripped sequence, as without it: the peptide FDR scores a
+  sequence on its best PSM, in the group of that PSM, and once the sequence passes there every
+  form of it passes the peptide level. Each form still has to pass the PSM and the ion FDR of
+  its own group, so a phosphopeptide whose sequence passed unmodified is reported when its PSMs
+  and ions pass the rare group, while a sequence seen phosphorylated only has to pass the peptide
+  FDR of the rare group. A warning names the sequences that fail in the group of their best PSM
+  although another of their forms clears the thresholds of its own group, as such a sequence is
+  lost with every form of it.
+- peptide.tsv takes 'Class' from the group the sequence was filed under at the peptide level,
+  rather than from whichever of its PSMs it read last.
 - Fix the FDR filter never evaluating the last entry of a list: a group whose FDR stays within
   the target lost its lowest entry, and the second pass of the sequential filter lost the entry
   sitting on the threshold of the first, so that with '--prot 1' the two passes disagreed.

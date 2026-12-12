@@ -157,34 +157,86 @@ func TestFilterByGroup_WarnsOnlyInTheFirstPass(t *testing.T) {
 	}
 }
 
-// With group FDR a peptide is a sequence within a group: each form of a sequence is scored on
-// its own best PSM, in its own group. Without group FDR the sequence alone keys it.
-func TestPeptidesForFDR(t *testing.T) {
+// The peptide FDR scores a sequence in the group of its best PSM only. A sequence that fails
+// there is lost with every form of it, though another form may, on its own, clear the PSM and
+// the peptide thresholds of its own group; the warning names those sequences, and only those.
+func TestWarnFailedInBestGroup(t *testing.T) {
 
 	var g groupFDRPSMs
-	g.add("SHAREDPEPK", "sp|P1|A_HUMAN", "Mods=unmodified", 2, 1000, 0.99)
-	g.add("SHAREDPEPK", "sp|P1|A_HUMAN", "Mods=rare", 2, 1080, 0.90)
-	g.add("SHAREDPEPK", "sp|P1|A_HUMAN", "Mods=rare", 3, 1080, 0.95)
-	g.add("OTHERPEPK", "sp|P1|A_HUMAN", "Mods=common", 2, 1016, 0.80)
+	// fails in the rare group; its unmodified form clears both unmodified thresholds
+	g.add("LOSTK", "sp|P1|A_HUMAN", "Mods=rare", 2, 1080, 0.95)
+	g.add("LOSTK", "sp|P1|A_HUMAN", "Mods=unmodified", 2, 1000, 0.90)
+	// its unmodified form clears the PSM threshold, not the peptide one
+	g.add("WEAKK", "sp|P1|A_HUMAN", "Mods=rare", 2, 1080, 0.95)
+	g.add("WEAKK", "sp|P1|A_HUMAN", "Mods=unmodified", 2, 1000, 0.84)
+	// passed: nothing was lost
+	g.add("PASSEDK", "sp|P1|A_HUMAN", "Mods=rare", 2, 1080, 0.99)
+	g.add("PASSEDK", "sp|P1|A_HUMAN", "Mods=unmodified", 2, 1000, 0.90)
+	// a decoy is no identification to lose
+	g.add("KTSOL", "rev_sp|P1|A_HUMAN", "Mods=rare", 2, 1080, 0.95)
+	g.add("KTSOL", "rev_sp|P1|A_HUMAN", "Mods=unmodified", 2, 1000, 0.90)
+	// its other form is in a group no sequence was filed under, which has no peptide threshold
+	g.add("UNJUDGEDK", "sp|P1|A_HUMAN", "Mods=rare", 2, 1080, 0.95)
+	g.add("UNJUDGEDK", "sp|P1|A_HUMAN", "Mods=common", 2, 1016, 0.90)
+	// no other form
+	g.add("ONLYRAREK", "sp|P1|A_HUMAN", "Mods=rare", 2, 1080, 0.95)
 
-	grouped := peptidesForFDR(g.ptrs(), true)
-	want := map[string]float64{
-		"SHAREDPEPK#Mods=unmodified": 0.99,
-		"SHAREDPEPK#Mods=rare":       0.95,
-		"OTHERPEPK#Mods=common":      0.80,
+	peptides := GetUniquePeptides(g.ptrs())
+	passed := id.PepIDListPtrs{peptides["PASSEDK"][0]}
+	thresholds := groupThresholds{
+		psm:     map[string]float64{"Mods=unmodified": 0.80, "Mods=common": 0.5, "Mods=rare": 0.97},
+		peptide: map[string]float64{"Mods=unmodified": 0.85, "Mods=rare": 0.97},
 	}
-	if len(grouped) != len(want) {
-		t.Fatalf("grouped peptides %v, want the keys of %v", grouped, want)
+
+	var buf bytes.Buffer
+	out := logrus.StandardLogger().Out
+	logrus.SetOutput(&buf)
+	defer logrus.SetOutput(out)
+
+	if n := warnFailedInBestGroup(peptides, passed, thresholds, "rev_"); n != 1 {
+		t.Errorf("reported %d sequences, want 1, LOSTK", n)
 	}
-	for k, prob := range want {
-		if len(grouped[k]) == 0 || grouped[k][0].Probability != prob {
-			t.Errorf("%s is scored on %v, want its best PSM of that group, %g", k, grouped[k], prob)
+	logged := buf.String()
+	if !strings.Contains(logged, "rejected 1 sequences") || !strings.Contains(logged, "LOSTK") {
+		t.Errorf("warning does not name LOSTK: %s", logged)
+	}
+	for _, other := range []string{"WEAKK", "PASSEDK", "KTSOL", "UNJUDGEDK", "ONLYRAREK"} {
+		if strings.Contains(logged, other) {
+			t.Errorf("warning names %s: %s", other, logged)
 		}
 	}
 
-	ungrouped := peptidesForFDR(g.ptrs(), false)
-	if len(ungrouped) != 2 || len(ungrouped["SHAREDPEPK"]) != 3 || ungrouped["SHAREDPEPK"][0].Probability != 0.99 {
-		t.Errorf("ungrouped peptides %v, want SHAREDPEPK and OTHERPEPK by sequence", ungrouped)
+	// the first pass runs it on the peptides it filtered: LOSTK is filed under the rare group on
+	// its best PSM and fails there, below three decoys, while its unmodified form clears the
+	// thresholds of the unmodified group
+	inWorkspace(t)
+	var h groupFDRPSMs
+	for i := range 40 {
+		h.add(fmt.Sprintf("UNMOD%02dK", i), "sp|P1|A_HUMAN", "Mods=unmodified", 2, 1000, 0.99)
+	}
+	for i := range 10 {
+		h.add(fmt.Sprintf("TAIL%02dK", i), "sp|P1|A_HUMAN", "Mods=unmodified", 2, 1000, 0.9)
+	}
+	for i := range 20 {
+		for s := range 10 {
+			h.add(fmt.Sprintf("RARE%02dK", i), "sp|P1|A_HUMAN", "Mods=rare", uint8(2+s%3), 1080, 0.99)
+		}
+	}
+	for i := range 3 {
+		h.add(fmt.Sprintf("KEDIT%02dR", i), "rev_sp|P1|A_HUMAN", "Mods=rare", 2, 1080, 0.97)
+	}
+	h.add("LOSTK", "sp|P1|A_HUMAN", "Mods=rare", 2, 1080, 0.96)
+	h.add("LOSTK", "sp|P1|A_HUMAN", "Mods=unmodified", 2, 1000, 0.95)
+
+	buf.Reset()
+	processPeptideIdentifications(h.ptrs(), "rev_", 0.05, 0.05, 0.05, true, filepath.Join(t.TempDir(), PeptideTargetDecoyFile))
+	for _, i := range restored("pep") {
+		if i.Peptide == "LOSTK" {
+			t.Fatalf("scenario not built: LOSTK passed the peptide FDR in %s", i.Class)
+		}
+	}
+	if logged := buf.String(); !strings.Contains(logged, "rejected 1 sequences") || !strings.Contains(logged, "LOSTK") {
+		t.Errorf("the first pass did not warn about LOSTK: %s", logged)
 	}
 }
 
@@ -209,11 +261,12 @@ func TestRepresentativeIndependentOfInputOrder(t *testing.T) {
 	}
 }
 
-// A sequence identified both unmodified and phosphorylated passes the peptide FDR in the
-// unmodified group, its phosphorylated form does not pass it in the rare group, and that form
-// still passes the PSM and ion FDR. Keyed by the sequence alone, the gate let the phospho PSM
-// and ion through on the strength of the unmodified peptide; it must not.
-func TestSequentialFDRControl_GateKeepsEachGroupToItsOwnPeptides(t *testing.T) {
+// With group FDR a sequence is scored at the peptide level on its best PSM, in the group of that
+// PSM. Once it passes, every form of it passes the peptide level: SHAREDPEPK passes unmodified,
+// and its phosphorylated form, which passes the PSM and the ion FDR of the rare group but would
+// not pass its peptide FDR on its own, is kept. RAREONLYK, seen phosphorylated only, is scored in
+// the rare group, fails its peptide FDR there, and the gate removes its PSM and its ion.
+func TestSequentialFDRControl_GateKeepsEveryFormOfAPassingSequence(t *testing.T) {
 
 	inWorkspace(t)
 
@@ -226,9 +279,9 @@ func TestSequentialFDRControl_GateKeepsEachGroupToItsOwnPeptides(t *testing.T) {
 		g.add(fmt.Sprintf("UNMOD%02dK", i), "sp|P1|A_HUMAN", "Mods=unmodified", 2, 1000, 0.99)
 	}
 
-	// rare group: 20 peptides with 10 PSMs each over charges 2 to 4, three decoys below them,
-	// and the phosphorylated SHAREDPEPK below the decoys. At 5% it passes the PSM FDR (3/201)
-	// and the ion FDR (3/61), not the peptide FDR (3/21)
+	// rare group: 20 peptides with 10 PSMs each over charges 2 to 4, three decoys below them, and
+	// two phosphorylated PSMs below the decoys. At 5% both pass the PSM FDR (3/202) and the ion
+	// FDR (3/62); RAREONLYK, the only one scored in the rare group, fails its peptide FDR (3/21)
 	for i := range 20 {
 		for s := range 10 {
 			g.add(fmt.Sprintf("RARE%02dK", i), "sp|P1|A_HUMAN", "Mods=rare", uint8(2+s%3), 1080, 0.99)
@@ -238,12 +291,13 @@ func TestSequentialFDRControl_GateKeepsEachGroupToItsOwnPeptides(t *testing.T) {
 		g.add(fmt.Sprintf("KEDIT%02dR", i), "rev_sp|P1|A_HUMAN", "Mods=rare", 2, 1080, 0.9)
 	}
 	g.add("SHAREDPEPK", "sp|P1|A_HUMAN", "Mods=rare", 2, 1080, 0.8)
+	g.add("RAREONLYK", "sp|P1|A_HUMAN", "Mods=rare", 2, 1080, 0.8)
 
 	first := processPeptideIdentifications(g.ptrs(), "rev_", fdr, fdr, fdr, true, filepath.Join(t.TempDir(), PeptideTargetDecoyFile))
 
 	has := func(list id.PepIDList, peptide, class string) bool {
 		for _, i := range list {
-			if i.Peptide == peptide && i.Class == class {
+			if i.Peptide == peptide && (class == "" || i.Class == class) {
 				return true
 			}
 		}
@@ -251,18 +305,26 @@ func TestSequentialFDRControl_GateKeepsEachGroupToItsOwnPeptides(t *testing.T) {
 	}
 
 	firstPSM, firstIon, firstPep := restored("psm"), restored("ion"), restored("pep")
-	if !has(firstPSM, "SHAREDPEPK", "Mods=rare") || !has(firstIon, "SHAREDPEPK", "Mods=rare") || has(firstPep, "SHAREDPEPK", "Mods=rare") || !has(firstPep, "SHAREDPEPK", "Mods=unmodified") {
-		t.Fatalf("scenario not built: the rare SHAREDPEPK must pass the PSM and ion FDR and fail the peptide FDR, the unmodified one pass it")
+	for _, peptide := range []string{"SHAREDPEPK", "RAREONLYK"} {
+		if !has(firstPSM, peptide, "Mods=rare") || !has(firstIon, peptide, "Mods=rare") {
+			t.Fatalf("scenario not built: the phosphorylated %s must pass the PSM and the ion FDR", peptide)
+		}
+	}
+	if !has(firstPep, "SHAREDPEPK", "Mods=unmodified") || has(firstPep, "SHAREDPEPK", "Mods=rare") || has(firstPep, "RAREONLYK", "") {
+		t.Fatalf("scenario not built: SHAREDPEPK must pass the peptide FDR unmodified, RAREONLYK fail it: %v", entryKeys(firstPep))
 	}
 
 	sequentialFDRControl(firstPSM, g.proteins(), fdr, fdr, fdr, first, true, "rev_")
 
 	psms, ions, peptides := restored("psm"), restored("ion"), restored("pep")
-	if has(psms, "SHAREDPEPK", "Mods=rare") || has(ions, "SHAREDPEPK", "Mods=rare") {
-		t.Errorf("the phosphorylated SHAREDPEPK was kept on the strength of its unmodified peptide")
+	if !has(psms, "SHAREDPEPK", "Mods=rare") || !has(ions, "SHAREDPEPK", "Mods=rare") {
+		t.Errorf("the phosphorylated SHAREDPEPK was removed, though its sequence passed the peptide FDR unmodified")
 	}
 	if !has(psms, "SHAREDPEPK", "Mods=unmodified") || !has(ions, "SHAREDPEPK", "Mods=unmodified") || !has(peptides, "SHAREDPEPK", "Mods=unmodified") {
 		t.Errorf("the unmodified SHAREDPEPK was removed")
+	}
+	if has(psms, "RAREONLYK", "") || has(ions, "RAREONLYK", "") || has(peptides, "RAREONLYK", "") {
+		t.Errorf("RAREONLYK was kept, though it failed the peptide FDR of the rare group")
 	}
 }
 
@@ -319,7 +381,7 @@ func TestSequentialFDRControl_UnderProt1ReproducesTheFirstPass(t *testing.T) {
 		}
 		return p
 	}
-	wantPSM, wantIon := gateByPeptides(toPtrs(firstPSM), toPtrs(firstIon), toPtrs(firstPep), true)
+	wantPSM, wantIon := gateByPeptides(toPtrs(firstPSM), toPtrs(firstIon), toPtrs(firstPep))
 
 	sequentialFDRControl(firstPSM, g.proteins(), fdr, fdr, fdr, first, true, "rev_")
 	secondPSM, secondPep, secondIon := restored("psm"), restored("pep"), restored("ion")
@@ -388,27 +450,25 @@ func TestAssignProteinEvidence_TargetProteinsOnly(t *testing.T) {
 	}
 }
 
-// Each mode of the filter reports a peptide with the statistics of a group it passed in. A
-// sequence passes the peptide FDR unmodified, on a PSM of 0.5, and fails it phosphorylated, on a
-// PSM of 0.8 that passes the rare PSM FDR. The sequential filter's gate drops the rare PSM. The
-// first pass alone and the 2D filter keep it, as they keep every PSM that passed the PSM FDR,
-// and peptide.tsv printed its Probability and the q-value of the failed rare peptide, above the
-// FDR, on the row of the unmodified peptide. The 2D filter must also score the peptides per
-// group: keyed by sequence, SHAREDPEPK goes to the rare group on its best PSM, fails there, and
-// has no row at all.
-func TestGroupedPeptideReport_StatisticsOfThePassingGroup(t *testing.T) {
+// Each mode of the filter reports a sequence under the group of its best PSM, the group the
+// peptide FDR filed it under, with a Probability and a Qvalue that passed. SHAREDPEPK is best
+// unmodified and also seen phosphorylated, PHOSBESTK the other way round; peptide.tsv used to take
+// the Class of whichever PSM of the sequence it read last.
+func TestGroupedPeptideReport_ClassOfTheBestPSM(t *testing.T) {
 
 	const fdr = 0.05
 
 	build := func() *groupFDRPSMs {
 		var g groupFDRPSMs
-		// unmodified: 20 peptides and SHAREDPEPK at 0.5, no decoy, all pass
+		// unmodified: 20 peptides, SHAREDPEPK the best, no decoy
+		g.add("SHAREDPEPK", "sp|P1|A_HUMAN", "Mods=unmodified", 2, 1000, 0.995)
 		for i := range 20 {
 			g.add(fmt.Sprintf("UNMOD%02dK", i), "sp|P1|A_HUMAN", "Mods=unmodified", 2, 1000, 0.99)
 		}
-		g.add("SHAREDPEPK", "sp|P1|A_HUMAN", "Mods=unmodified", 2, 1000, 0.5)
-		// rare: 20 peptides with 10 PSMs each, 3 decoys, then SHAREDPEPK at 0.8, which passes
-		// the PSM FDR (3/201) and not the peptide FDR (3/21)
+		g.add("PHOSBESTK", "sp|P1|A_HUMAN", "Mods=unmodified", 2, 1000, 0.97)
+		// rare: 20 peptides with 10 PSMs each and 3 decoys; PHOSBESTK at the top, SHAREDPEPK
+		// below the decoys, where it passes the PSM FDR (3/202)
+		g.add("PHOSBESTK", "sp|P1|A_HUMAN", "Mods=rare", 2, 1080, 0.996)
 		for i := range 20 {
 			for s := range 10 {
 				g.add(fmt.Sprintf("RARE%02dK", i), "sp|P1|A_HUMAN", "Mods=rare", uint8(2+s%3), 1080, 0.99)
@@ -440,6 +500,14 @@ func TestGroupedPeptideReport_StatisticsOfThePassingGroup(t *testing.T) {
 		}},
 	}
 
+	want := map[string]struct {
+		class       string
+		probability float64
+	}{
+		"SHAREDPEPK": {"Mods=unmodified", 0.995},
+		"PHOSBESTK":  {"Mods=rare", 0.996},
+	}
+
 	for _, mode := range modes {
 		t.Run(mode.name, func(t *testing.T) {
 
@@ -450,20 +518,21 @@ func TestGroupedPeptideReport_StatisticsOfThePassingGroup(t *testing.T) {
 
 			e := rep.New()
 			e.AssemblePSMReport(restored("psm"), "rev_")
-			e.AssemblePeptideReport(restored("pep"), "rev_", true)
+			e.AssemblePeptideReport(restored("pep"), "rev_")
 
-			found := false
+			found := 0
 			for _, p := range e.Peptides {
-				if p.Sequence != "SHAREDPEPK" {
+				w, ok := want[p.Sequence]
+				if !ok {
 					continue
 				}
-				found = true
-				if p.Class != "Mods=unmodified" || p.Probability != 0.5 || p.Qvalue > fdr {
-					t.Errorf("SHAREDPEPK: Class %q, Probability %g, Qvalue %g; want Mods=unmodified, 0.5 and a Qvalue within %g", p.Class, p.Probability, p.Qvalue, fdr)
+				found++
+				if p.Class != w.class || p.Probability != w.probability || p.Qvalue > fdr {
+					t.Errorf("%s: Class %q, Probability %g, Qvalue %g; want %q, %g and a Qvalue within %g", p.Sequence, p.Class, p.Probability, p.Qvalue, w.class, w.probability, fdr)
 				}
 			}
-			if !found {
-				t.Errorf("SHAREDPEPK has no peptide.tsv row, though it passed the peptide FDR unmodified")
+			if found != len(want) {
+				t.Errorf("%d of SHAREDPEPK and PHOSBESTK have a peptide.tsv row, want both", found)
 			}
 		})
 	}

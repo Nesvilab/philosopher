@@ -135,6 +135,66 @@ func groupProfile(group map[string]id.PepIDListPtrs, level, decoyTag string) (ta
 	return targets, decoys
 }
 
+// warnFailedInBestGroup reports the sequences the grouped peptide FDR rejected although another
+// of their forms, on its own, clears the thresholds of its own group. The peptide FDR scores a
+// sequence on its best PSM, in the group of that PSM only, and the sequence passes or fails there
+// with all its forms. A sequence whose best PSM is phosphorylated and fails the rare group is
+// lost with its unmodified PSMs, even when its best unmodified PSM clears the PSM and the
+// peptide thresholds the unmodified group converged to. The sequential filter can also disagree
+// with the first pass on such a sequence: its second pass reads only the PSMs that passed the
+// PSM FDR, and a sequence whose best PSM did not is filed under another group there. peptides
+// are the sequences the peptide FDR scored, each with its PSMs best first, and passed the
+// entries it kept. A group with no peptide threshold, none of whose sequences had its best PSM
+// in it, cannot be judged and is skipped. It returns the number of sequences it reports.
+func warnFailedInBestGroup(peptides map[string]id.PepIDListPtrs, passed id.PepIDListPtrs, t groupThresholds, decoyTag string) int {
+
+	kept := make(map[string]struct{}, len(passed))
+	for _, i := range passed {
+		kept[i.Peptide] = struct{}{}
+	}
+
+	var lost []string
+
+	for _, sequence := range uti.SortedKeys(peptides) {
+
+		psms := peptides[sequence]
+		if len(psms) == 0 || cla.IsDecoyPSM(*psms[0], decoyTag) {
+			continue
+		}
+
+		if _, ok := kept[sequence]; ok {
+			continue
+		}
+
+		// best first: the first PSM of a group is the best of the sequence's form in that group
+		seen := map[string]bool{psms[0].Class: true}
+		for _, i := range psms[1:] {
+
+			if seen[i.Class] {
+				continue
+			}
+			seen[i.Class] = true
+
+			psmThreshold, scoredPSM := t.psm[i.Class]
+			peptideThreshold, scoredPeptide := t.peptide[i.Class]
+			if scoredPSM && scoredPeptide && i.Probability >= psmThreshold && i.Probability >= peptideThreshold {
+				lost = append(lost, sequence)
+				break
+			}
+		}
+	}
+
+	if len(lost) > 0 {
+		shown := strings.Join(lost[:min(len(lost), 10)], ", ")
+		if len(lost) > 10 {
+			shown += ", ..."
+		}
+		logrus.Warn("The peptide FDR rejected ", len(lost), " sequences in the group of their best PSM, the only group a sequence is scored in, although another of their forms clears the PSM and peptide thresholds of its own group: ", shown)
+	}
+
+	return len(lost)
+}
+
 // zeroBounds gives every group of thresholds a lower bound of zero, which is the bound the
 // sequential filter puts on the PSM level.
 func zeroBounds(thresholds map[string]float64) map[string]float64 {
@@ -847,12 +907,12 @@ func sequentialFDRControl(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion
 	sort.Sort(extPep)
 
 	uniqPsms := GetUniquePSMs(extPep)
-	uniqPeps := peptidesForFDR(extPep, grouped)
+	uniqPeps := GetUniquePeptides(extPep)
 	uniqIons := getUniquePeptideIons(extPep)
 
 	logrus.WithFields(logrus.Fields{
 		"psms":     len(uniqPsms),
-		"peptides": sequenceCount(extPep),
+		"peptides": len(uniqPeps),
 		"ions":     len(uniqIons),
 	}).Info("Applying sequential FDR estimation")
 
@@ -871,9 +931,8 @@ func sequentialFDRControl(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion
 		filteredIons, _ = PepXMLFDRFilter(uniqIons, ion, "Ion", decoyTag, "", first.ion[""])
 	}
 
-	// a PSM or an ion is reported only if its peptide passed the peptide FDR above; with group
-	// FDR, the peptide of its own group
-	filteredPSM, filteredIons = gateByPeptides(filteredPSM, filteredIons, filteredPeptides, grouped)
+	// a PSM or an ion is reported only if its peptide passed the peptide FDR above
+	filteredPSM, filteredIons = gateByPeptides(filteredPSM, filteredIons, filteredPeptides)
 
 	wg := sync.WaitGroup{}
 	wg.Add(3)
@@ -884,22 +943,23 @@ func sequentialFDRControl(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion
 
 }
 
-// gateByPeptides keeps the PSMs and the ions whose peptide is one of peptides: the stripped
-// sequence of the pepXML, and with grouped the group as well, the key peptidesForFDR gives. A
-// PSM of a group is then kept only if the peptide of that group passed, not on the strength of
-// the same sequence passing in another group. The FDR thresholds of the PSMs and the ions are
-// computed before this gate, which only removes entries from their lists
-func gateByPeptides(psms, ions, peptides id.PepIDListPtrs, grouped bool) (id.PepIDListPtrs, id.PepIDListPtrs) {
+// gateByPeptides keeps the PSMs and the ions whose peptide, the stripped sequence of the
+// pepXML, is one of peptides. With group FDR a sequence is scored in the group of its best PSM
+// only, and once it passes there every form of it is kept, whatever its group: a phosphorylated
+// PSM of a sequence that passed unmodified is kept, having passed the PSM FDR of the rare group
+// on its own. The FDR thresholds of the PSMs and the ions are computed before this gate, which
+// only removes entries from their lists
+func gateByPeptides(psms, ions, peptides id.PepIDListPtrs) (id.PepIDListPtrs, id.PepIDListPtrs) {
 
 	passed := make(map[string]struct{}, len(peptides))
 	for _, i := range peptides {
-		passed[peptideKey(i, grouped)] = struct{}{}
+		passed[i.Peptide] = struct{}{}
 	}
 
 	keep := func(list id.PepIDListPtrs) (id.PepIDListPtrs, int) {
 		kept := make(id.PepIDListPtrs, 0, len(list))
 		for _, i := range list {
-			if _, ok := passed[peptideKey(i, grouped)]; ok {
+			if _, ok := passed[i.Peptide]; ok {
 				kept = append(kept, i)
 			}
 		}
@@ -940,12 +1000,12 @@ func twoDFDRFilter(pep id.PepIDList, pro id.ProtIDList, psm, peptide, ion float6
 	sort.Sort(extPep)
 
 	uniqPsms := GetUniquePSMs(extPep)
-	uniqPeps := peptidesForFDR(extPep, grouped)
+	uniqPeps := GetUniquePeptides(extPep)
 	uniqIons := getUniquePeptideIons(extPep)
 
 	logrus.WithFields(logrus.Fields{
 		"psms":     len(uniqPsms),
-		"peptides": sequenceCount(extPep),
+		"peptides": len(uniqPeps),
 		"ions":     len(uniqIons),
 	}).Info("Second filtering results")
 
