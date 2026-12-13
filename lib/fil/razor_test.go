@@ -73,12 +73,41 @@ func TestRazorProtein(t *testing.T) {
 			want: "rev_sp|P2|B_HUMAN",
 		},
 		{
-			name: "a decoy with more peptides keeps a tie on group weight",
+			name: "a target before a decoy tied with it on group weight, whatever their peptides",
 			mapped: map[string]raz.MappedProtein{
 				"sp|P1|A_HUMAN":     {W: 0.4, GW: 0.4, TNP: 1, SID: "a"},
 				"rev_sp|P2|B_HUMAN": {W: 0.4, GW: 0.4, TNP: 2, SID: "a"},
 			},
-			want: "rev_sp|P2|B_HUMAN",
+			want: "sp|P1|A_HUMAN",
+		},
+		{
+			// before razorProtein, C won on its peptides over all three; settling the peptides
+			// among the two tied on group weight alone would hand the peptide to the decoy
+			name: "a decoy tied on group weight does not take a target's peptide on its peptides",
+			mapped: map[string]raz.MappedProtein{
+				"sp|P1|A_HUMAN":     {W: 0.4, GW: 0.4, TNP: 1, SID: "a"},
+				"rev_sp|P2|B_HUMAN": {W: 0.4, GW: 0.4, TNP: 2, SID: "a"},
+				"sp|P3|C_HUMAN":     {W: 0.2, GW: 0.2, TNP: 5, SID: "a"},
+			},
+			want: "sp|P1|A_HUMAN",
+		},
+		{
+			name: "peptides count among the targets tied on group weight",
+			mapped: map[string]raz.MappedProtein{
+				"sp|P1|A_HUMAN":     {W: 0.4, GW: 0.4, TNP: 1, SID: "a"},
+				"sp|P2|B_HUMAN":     {W: 0.4, GW: 0.4, TNP: 3, SID: "b"},
+				"rev_sp|P3|C_HUMAN": {W: 0.4, GW: 0.4, TNP: 9, SID: "a"},
+			},
+			want: "sp|P2|B_HUMAN",
+		},
+		{
+			// the decoy tag marks a decoy only at the start of its name
+			name: "a target whose name holds the decoy tag is a target",
+			mapped: map[string]raz.MappedProtein{
+				"sp|P1|rev_A_HUMAN": {W: 0.4, GW: 0.4, TNP: 2, SID: "b"},
+				"sp|P2|B_HUMAN":     {W: 0.4, GW: 0.4, TNP: 1, SID: "a"},
+			},
+			want: "sp|P1|rev_A_HUMAN",
 		},
 		{
 			name: "group sibling ID before name",
@@ -202,6 +231,20 @@ func TestRazorFilter_TargetBeforeDecoyOnATie(t *testing.T) {
 	for run := 0; run < 10; run++ {
 		t.Run(fmt.Sprint(run), func(t *testing.T) {
 			razor := razorOf(t, "PEPTIDEK", []string{"sp|P1|A_HUMAN", "rev_sp|P2|B_HUMAN"}, []float64{0.5, 0.5}, []int{2, 2})
+			if len(razor) != 1 || razor[0] != "sp|P1|A_HUMAN" {
+				t.Fatalf("PEPTIDEK is razor to %q, want only sp|P1|A_HUMAN", razor)
+			}
+		})
+	}
+}
+
+// RazorFilter leaves a peptide on a target that ties a decoy on group weight even when the decoy
+// has more peptides: neither the decoy nor C, which holds the peptide with less weight, takes it
+func TestRazorFilter_TargetBeforeDecoyTiedOnGroupWeight(t *testing.T) {
+
+	for run := 0; run < 10; run++ {
+		t.Run(fmt.Sprint(run), func(t *testing.T) {
+			razor := razorOf(t, "PEPTIDEK", []string{"sp|P1|A_HUMAN", "rev_sp|P2|B_HUMAN", "sp|P3|C_HUMAN"}, []float64{0.4, 0.4, 0.2}, []int{1, 2, 5})
 			if len(razor) != 1 || razor[0] != "sp|P1|A_HUMAN" {
 				t.Fatalf("PEPTIDEK is razor to %q, want only sp|P1|A_HUMAN", razor)
 			}
