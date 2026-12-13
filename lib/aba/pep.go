@@ -166,15 +166,25 @@ func collectPeptideDatafromExperiments(datasets map[string]rep.PSMEvidenceList, 
 func SummarizeAttributes(evidences rep.CombinedPeptideEvidenceList, datasets map[string]rep.PSMEvidenceList, local string) rep.CombinedPeptideEvidenceList {
 
 	// the combined list spells a peptide as the search reported it, in combined.pep.xml, and a data
-	// set as the protein it is reported on holds it, which can differ in I and L: the two are
-	// joined on the sequence with I read as L, and the combined report takes the data set's spelling
-	ilKey := strings.NewReplacer("I", "L").Replace
+	// set as the protein it is reported on holds it, which can differ in I and L. A combined row
+	// takes the data set's peptide of its own spelling; failing that, the one peptide of the data
+	// set that differs from it only in I and L, provided no other combined row has that spelling, and
+	// it then reports the data set's spelling. Two peptides that differ only in I and L are both
+	// real peptides when the search tells I from L, and each keeps its own row and its own counts.
+	ilKey := strings.NewReplacer("L", "I").Replace
 
-	var chargeMap = make(map[string][]uint8)
-	var bestPSM = make(map[string]float64)
+	searched := make([]string, len(evidences))
+	combined := make(map[string]struct{}, len(evidences))
+	for i := range evidences {
+		searched[i] = evidences[i].Sequence
+		combined[evidences[i].Sequence] = struct{}{}
+	}
 
-	// visit the data sets in name order: when they disagree on a peptide's protein or gene,
-	// the last one visited is reported, and it must be the same one on every run
+	chargeStates := make([]map[uint8]struct{}, len(evidences))
+	bestPSM := make([]float64, len(evidences))
+
+	// visit the data sets in name order: when they disagree on a peptide's protein, gene or I/L
+	// spelling, the last one visited is reported, and it must be the same one on every run
 	for _, k := range uti.SortedKeys(datasets) {
 
 		os.Chdir(k)
@@ -182,92 +192,63 @@ func SummarizeAttributes(evidences rep.CombinedPeptideEvidenceList, datasets map
 		var evi rep.Evidence
 		evi.RestoreGranular()
 
-		seqMap := make(map[string]string)
-		SpcMap := make(map[string]int)
-		IntMap := make(map[string]float64)
-		ModsMap := make(map[string][]string)
-
-		protIDMap := make(map[string]string)
-		protMap := make(map[string]string)
-		protDescMap := make(map[string]string)
-		GeneMap := make(map[string]string)
-
-		for _, j := range evi.Peptides {
-
-			key := ilKey(j.Sequence)
-			seqMap[key] = j.Sequence
-
-			for _, k := range j.Modifications.IndexSlice {
-				if k.Type == mod.Assigned {
-					mass := strconv.FormatFloat(k.MassDiff, 'f', 6, 64)
-					ModsMap[key] = append(ModsMap[key], mass)
-				}
+		// a decoy peptide is not reported in the data set, and the combined list holds no decoys
+		bySequence := make(map[string]*rep.PeptideEvidence)
+		byClass := make(map[string][]string)
+		for j := range evi.Peptides {
+			if evi.Peptides[j].IsDecoy {
+				continue
 			}
-
-			SpcMap[key] = j.Spc
-			IntMap[key] = j.Intensity
-
-			protIDMap[key] = j.ProteinID
-			protMap[key] = j.Protein
-			protDescMap[key] = j.ProteinDescription
-			GeneMap[key] = j.GeneName
-
-			// get all charge states
-			for l := range j.ChargeState {
-				chargeMap[key] = append(chargeMap[key], l)
+			sequence := evi.Peptides[j].Sequence
+			if _, ok := bySequence[sequence]; !ok {
+				byClass[ilKey(sequence)] = append(byClass[ilKey(sequence)], sequence)
 			}
-
-			if j.Probability > bestPSM[key] {
-				bestPSM[key] = j.Probability
-			}
-
+			bySequence[sequence] = &evi.Peptides[j]
 		}
 
 		for i := range evidences {
-			key := ilKey(evidences[i].Sequence)
-			if seq, ok := seqMap[key]; ok {
-				evidences[i].Sequence = seq
+
+			peptide, ok := bySequence[searched[i]]
+			if !ok {
+				class := byClass[ilKey(searched[i])]
+				if len(class) != 1 {
+					continue
+				}
+				if _, listed := combined[class[0]]; listed {
+					continue
+				}
+				peptide = bySequence[class[0]]
 			}
-			spc, ok := SpcMap[key]
-			if ok {
-				evidences[i].Spc[k] = spc
-			}
-			it, ok := IntMap[key]
-			if ok {
-				evidences[i].Intensity[k] = it
-			}
-			m, ok := ModsMap[key]
-			if ok {
-				for _, l := range m {
-					evidences[i].AssignedMassDiffs[l] = 0
+
+			evidences[i].Sequence = peptide.Sequence
+			evidences[i].Spc[k] = peptide.Spc
+			evidences[i].Intensity[k] = peptide.Intensity
+
+			for _, l := range peptide.Modifications.IndexSlice {
+				if l.Type == mod.Assigned {
+					evidences[i].AssignedMassDiffs[strconv.FormatFloat(l.MassDiff, 'f', 6, 64)] = 0
 				}
 			}
-			c, ok := chargeMap[key]
-			if ok {
-				for _, l := range c {
-					evidences[i].ChargeStates[l] = 0
-				}
+
+			evidences[i].ProteinID = peptide.ProteinID
+			evidences[i].Protein = peptide.Protein
+			evidences[i].ProteinDescription = peptide.ProteinDescription
+			evidences[i].Gene = peptide.GeneName
+
+			if chargeStates[i] == nil {
+				chargeStates[i] = make(map[uint8]struct{})
 			}
-			id, ok := protIDMap[key]
-			if ok {
-				evidences[i].ProteinID = id
+			for l := range peptide.ChargeState {
+				chargeStates[i][l] = struct{}{}
 			}
-			pro, ok := protMap[key]
-			if ok {
-				evidences[i].Protein = pro
+			for l := range chargeStates[i] {
+				evidences[i].ChargeStates[l] = 0
 			}
-			desc, ok := protDescMap[key]
-			if ok {
-				evidences[i].ProteinDescription = desc
+
+			if peptide.Probability > bestPSM[i] {
+				bestPSM[i] = peptide.Probability
 			}
-			gene, ok := GeneMap[key]
-			if ok {
-				evidences[i].Gene = gene
-			}
-			prob, ok := bestPSM[key]
-			if ok {
-				evidences[i].BestPSM = prob
-			}
+			evidences[i].BestPSM = bestPSM[i]
 		}
 
 		os.Chdir(local)
