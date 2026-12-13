@@ -78,7 +78,9 @@ Release notes for Philosopher v5.2.0
   All three reports now take the spelling of the protein, and 'abacus --peptide' finds a data
   set's peptides under it, reading I as L, so that combined_peptide.tsv lists them in that
   spelling and counts their PSMs.
-
+- ion.tsv and peptide.tsv take 'Prev AA' and 'Next AA' from the PSMs, as they take the protein
+  positions: a peptide the razor assignment moved to another protein kept the flanking residues
+  of the protein the search reported, next to its positions in the new one.
 
 
 Release notes for Philosopher v5.1.2

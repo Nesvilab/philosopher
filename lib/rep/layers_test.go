@@ -11,7 +11,8 @@ import (
 // The search reports ADKLLKK, spelled as in a decoy, for a peptide of N-myc-interactor, which holds
 // it as ADKILKK. The PSM takes the protein's spelling, and so must its ion and its peptide: they
 // used to keep the search's spelling, the ion lost its sequence and positions, and neither found
-// the PSM to count.
+// the PSM to count. The ion and the peptide also take the PSM's flanking residues, those of the
+// protein it is reported on, rather than those of the protein the search reported.
 func TestUpdateLayerswithDatabase_ILSpellingOfTheProtein(t *testing.T) {
 
 	t.Chdir(t.TempDir())
@@ -40,12 +41,12 @@ func TestUpdateLayerswithDatabase_ILSpellingOfTheProtein(t *testing.T) {
 			MappedGenes:        map[string]struct{}{},
 		}},
 		Ions: IonEvidenceList{
-			{Sequence: "ADKLLKK", ModifiedSequence: "ADKLLKK", Protein: nmi, ChargeState: 2, PeptideMass: 814.5276, MappedProteins: map[string]int{}, MappedGenes: map[string]struct{}{}},
+			{Sequence: "ADKLLKK", ModifiedSequence: "ADKLLKK", Protein: nmi, PrevAA: "R", NextAA: "G", ChargeState: 2, PeptideMass: 814.5276, MappedProteins: map[string]int{}, MappedGenes: map[string]struct{}{}},
 			// an ion no PSM is left for keeps its own sequence
 			{Sequence: "PEPTIDEK", ModifiedSequence: "PEPTIDEK", Protein: nmi, ChargeState: 2, PeptideMass: 927.4549, MappedProteins: map[string]int{}, MappedGenes: map[string]struct{}{}},
 		},
 		Peptides: PeptideEvidenceList{
-			{Sequence: "ADKLLKK", Protein: nmi, MappedProteins: map[string]int{}, MappedGenes: map[string]struct{}{}},
+			{Sequence: "ADKLLKK", Protein: nmi, PrevAA: "R", NextAA: "G", MappedProteins: map[string]int{}, MappedGenes: map[string]struct{}{}},
 		},
 	}
 
@@ -65,6 +66,9 @@ func TestUpdateLayerswithDatabase_ILSpellingOfTheProtein(t *testing.T) {
 	}
 	if len(ion.Spectra) != 1 || pep.Spc != 1 {
 		t.Errorf("spectral counts: ion %d, peptide %d, want the PSM counted in both", len(ion.Spectra), pep.Spc)
+	}
+	if psm.PrevAA != "V" || psm.NextAA != "K" || ion.PrevAA != "V" || ion.NextAA != "K" || pep.PrevAA != "V" || pep.NextAA != "K" {
+		t.Errorf("flanks: PSM %s/%s, ion %s/%s, peptide %s/%s, want V/K, the protein's, on all three", psm.PrevAA, psm.NextAA, ion.PrevAA, ion.NextAA, pep.PrevAA, pep.NextAA)
 	}
 
 	other := evi.Ions[1]
