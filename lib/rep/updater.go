@@ -108,8 +108,10 @@ func (evi *Evidence) UpdateIonStatus(decoyTag string) {
 			delete(evi.PSM[i].MappedProteins, rp)
 
 			evi.PSM[i].Protein = rp
-			evi.PSM[i].PrevAA = prevNext[0]
-			evi.PSM[i].PrevAA = prevNext[1]
+			if len(prevNext) > 1 {
+				evi.PSM[i].PrevAA = prevNext[0]
+				evi.PSM[i].NextAA = prevNext[1]
+			}
 		}
 
 		if !evi.PSM[i].IsURazor {
@@ -132,8 +134,10 @@ func (evi *Evidence) UpdateIonStatus(decoyTag string) {
 				delete(evi.PSM[i].MappedProteins, sp)
 
 				evi.PSM[i].Protein = sp
-				evi.PSM[i].PrevAA = prevNext[0]
-				evi.PSM[i].PrevAA = prevNext[1]
+				if len(prevNext) > 1 {
+					evi.PSM[i].PrevAA = prevNext[0]
+					evi.PSM[i].NextAA = prevNext[1]
+				}
 
 				if strings.Contains(sp, decoyTag) {
 					evi.PSM[i].IsDecoy = true
@@ -597,7 +601,7 @@ func (evi *Evidence) UpdateLayerswithDatabase(dbBin, decoyTag string) {
 			} else {
 				evi.PSM[i].PrevAA = "-"
 			}
-			if mend < (len(rec.Sequence) - 1) {
+			if mend < len(rec.Sequence) {
 				evi.PSM[i].NextAA = string(rec.Sequence[mend])
 			} else {
 				evi.PSM[i].NextAA = "-"
@@ -704,6 +708,9 @@ func (evi *Evidence) UpdateLayerswithDatabase(dbBin, decoyTag string) {
 			tmp.ProteinStart, tmp.ProteinEnd = peptideData.Start, peptideData.End
 			tmp.PrevAA, tmp.NextAA = peptideData.PrevAA, peptideData.NextAA
 			newModifiedSequence, updateModifiedSequenceErr := updateModifiedSequence(tmp.Sequence, tmp.ModifiedSequence, peptideData.Sequence)
+			if tmp.Sequence != peptideData.Sequence {
+				tmp.Modifications.IndexSlice, _ = respellVariableModifications(tmp.Modifications.IndexSlice, peptideData.Sequence)
+			}
 			tmp.Sequence = peptideData.Sequence
 			if updateModifiedSequenceErr == nil {
 				tmp.ModifiedSequence = newModifiedSequence
@@ -732,6 +739,9 @@ func (evi *Evidence) UpdateLayerswithDatabase(dbBin, decoyTag string) {
 		if peptideData, ok := updatedPeptideData[evi.Peptides[i].Sequence]; ok {
 			evi.Peptides[i].ProteinStart = peptideData.Start
 			evi.Peptides[i].ProteinEnd = peptideData.End
+			if evi.Peptides[i].Sequence != peptideData.Sequence {
+				evi.Peptides[i].Modifications.IndexSlice, _ = respellVariableModifications(evi.Peptides[i].Modifications.IndexSlice, peptideData.Sequence)
+			}
 			evi.Peptides[i].Sequence = peptideData.Sequence
 			evi.Peptides[i].PrevAA = peptideData.PrevAA
 			evi.Peptides[i].NextAA = peptideData.NextAA
@@ -1127,38 +1137,10 @@ func updatePTMLocalizationSequence(ptmLocalizationSequence string, updatedSequen
 
 func updateAssignedModificationsAndMSFraggerLoc(eviPSMi PSMEvidence, peptideSequence string) PSMEvidence {
 
-	originalAssignedModList := eviPSMi.Modifications.IndexSlice
+	var posAaMap map[int]string
+	eviPSMi.Modifications.IndexSlice, posAaMap = respellVariableModifications(eviPSMi.Modifications.IndexSlice, peptideSequence)
 
-	var updatedAssignedModList []mod.Modification
-	posAaMap := make(map[int]string)
-	var updateMSFraggerLoc bool
-
-	// extract peptide position and modified amino acid
-	for i := range originalAssignedModList {
-		modInfo := originalAssignedModList[i]
-
-		if modInfo.Variable {
-			aa := modInfo.AminoAcid
-			pos := modInfo.Position
-
-			if pos > 0 {
-				newAA := string(peptideSequence[pos-1 : pos-1+len(aa)])
-
-				if newAA != aa {
-					modInfo.AminoAcid = newAA
-					modInfo.Index = newAA + modInfo.Index[1:]
-
-					posAaMap[pos] = newAA
-					updateMSFraggerLoc = true
-				}
-			}
-		}
-
-		updatedAssignedModList = append(updatedAssignedModList, modInfo)
-	}
-	eviPSMi.Modifications.IndexSlice = updatedAssignedModList
-
-	if updateMSFraggerLoc && eviPSMi.MSFraggerLoc != nil {
+	if len(posAaMap) > 0 && eviPSMi.MSFraggerLoc != nil {
 		msfragLoc := eviPSMi.MSFraggerLoc
 
 		re := regexp.MustCompile(`\d+$`)
@@ -1181,6 +1163,35 @@ func updateAssignedModificationsAndMSFraggerLoc(eviPSMi PSMEvidence, peptideSequ
 	}
 
 	return eviPSMi
+}
+
+// respellVariableModifications gives each variable modification on a residue the residue that
+// peptideSequence, the peptide as respelled in I and L, holds at its position, and returns the
+// modifications and the positions whose residue changed, with the new residue
+func respellVariableModifications(modifications []mod.Modification, peptideSequence string) ([]mod.Modification, map[int]string) {
+
+	var respelled []mod.Modification
+	posAaMap := make(map[int]string)
+
+	for _, modInfo := range modifications {
+
+		aa := modInfo.AminoAcid
+		pos := modInfo.Position
+
+		if modInfo.Variable && len(aa) == 1 && pos > 0 && pos <= len(peptideSequence) && strings.HasPrefix(modInfo.Index, aa) {
+			newAA := peptideSequence[pos-1 : pos]
+
+			if newAA != aa {
+				modInfo.AminoAcid = newAA
+				modInfo.Index = newAA + modInfo.Index[1:]
+				posAaMap[pos] = newAA
+			}
+		}
+
+		respelled = append(respelled, modInfo)
+	}
+
+	return respelled, posAaMap
 }
 
 func updateMSFraggerLocScores(scoreSeq string, pos int, newAA string) string {
