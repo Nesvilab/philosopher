@@ -165,6 +165,11 @@ func collectPeptideDatafromExperiments(datasets map[string]rep.PSMEvidenceList, 
 // SummarizeAttributes collects spectral counts and intensities from the individual data sets for the combined peptide report
 func SummarizeAttributes(evidences rep.CombinedPeptideEvidenceList, datasets map[string]rep.PSMEvidenceList, local string) rep.CombinedPeptideEvidenceList {
 
+	// the combined list spells a peptide as the search reported it, in combined.pep.xml, and a data
+	// set as the protein it is reported on holds it, which can differ in I and L: the two are
+	// joined on the sequence with I read as L, and the combined report takes the data set's spelling
+	ilKey := strings.NewReplacer("I", "L").Replace
+
 	var chargeMap = make(map[string][]uint8)
 	var bestPSM = make(map[string]float64)
 
@@ -177,6 +182,7 @@ func SummarizeAttributes(evidences rep.CombinedPeptideEvidenceList, datasets map
 		var evi rep.Evidence
 		evi.RestoreGranular()
 
+		seqMap := make(map[string]string)
 		SpcMap := make(map[string]int)
 		IntMap := make(map[string]float64)
 		ModsMap := make(map[string][]string)
@@ -188,70 +194,77 @@ func SummarizeAttributes(evidences rep.CombinedPeptideEvidenceList, datasets map
 
 		for _, j := range evi.Peptides {
 
+			key := ilKey(j.Sequence)
+			seqMap[key] = j.Sequence
+
 			for _, k := range j.Modifications.IndexSlice {
 				if k.Type == mod.Assigned {
 					mass := strconv.FormatFloat(k.MassDiff, 'f', 6, 64)
-					ModsMap[j.Sequence] = append(ModsMap[j.Sequence], mass)
+					ModsMap[key] = append(ModsMap[key], mass)
 				}
 			}
 
-			SpcMap[j.Sequence] = j.Spc
-			IntMap[j.Sequence] = j.Intensity
+			SpcMap[key] = j.Spc
+			IntMap[key] = j.Intensity
 
-			protIDMap[j.Sequence] = j.ProteinID
-			protMap[j.Sequence] = j.Protein
-			protDescMap[j.Sequence] = j.ProteinDescription
-			GeneMap[j.Sequence] = j.GeneName
+			protIDMap[key] = j.ProteinID
+			protMap[key] = j.Protein
+			protDescMap[key] = j.ProteinDescription
+			GeneMap[key] = j.GeneName
 
 			// get all charge states
 			for l := range j.ChargeState {
-				chargeMap[j.Sequence] = append(chargeMap[j.Sequence], l)
+				chargeMap[key] = append(chargeMap[key], l)
 			}
 
-			if j.Probability > bestPSM[j.Sequence] {
-				bestPSM[j.Sequence] = j.Probability
+			if j.Probability > bestPSM[key] {
+				bestPSM[key] = j.Probability
 			}
 
 		}
 
 		for i := range evidences {
-			spc, ok := SpcMap[evidences[i].Sequence]
+			key := ilKey(evidences[i].Sequence)
+			if seq, ok := seqMap[key]; ok {
+				evidences[i].Sequence = seq
+			}
+			spc, ok := SpcMap[key]
 			if ok {
 				evidences[i].Spc[k] = spc
 			}
-			it, ok := IntMap[evidences[i].Sequence]
+			it, ok := IntMap[key]
 			if ok {
 				evidences[i].Intensity[k] = it
 			}
-			m, ok := ModsMap[evidences[i].Sequence]
+			m, ok := ModsMap[key]
 			if ok {
 				for _, l := range m {
 					evidences[i].AssignedMassDiffs[l] = 0
 				}
 			}
-			c, ok := chargeMap[evidences[i].Sequence]
+			c, ok := chargeMap[key]
 			if ok {
 				for _, l := range c {
 					evidences[i].ChargeStates[l] = 0
 				}
 			}
-			id, ok := protIDMap[evidences[i].Sequence]
+			id, ok := protIDMap[key]
 			if ok {
 				evidences[i].ProteinID = id
 			}
-			pro, ok := protMap[evidences[i].Sequence]
+			pro, ok := protMap[key]
 			if ok {
 				evidences[i].Protein = pro
 			}
-			desc, ok := protDescMap[evidences[i].Sequence]
+			desc, ok := protDescMap[key]
 			if ok {
 				evidences[i].ProteinDescription = desc
 			}
-			gene, ok := GeneMap[evidences[i].Sequence]
+			gene, ok := GeneMap[key]
 			if ok {
 				evidences[i].Gene = gene
 			}
-			prob, ok := bestPSM[evidences[i].Sequence]
+			prob, ok := bestPSM[key]
 			if ok {
 				evidences[i].BestPSM = prob
 			}

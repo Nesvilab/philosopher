@@ -499,10 +499,14 @@ func (evi *Evidence) UpdateLayerswithDatabase(dbBin, decoyTag string) {
 		End      int    // Peptide end position in the protein
 		Sequence string // Peptide sequence as observed in the protein
 	}
+	// keyed on the sequence the search reported, the one the ions and the peptides carry: the
+	// PSMs take the sequence as observed in the protein instead, which differs in I and L when the
+	// search reported the spelling of another protein, a decoy's for one
 	var updatedPeptideData = make(map[string]peptideData)
 
 	replacerIL := strings.NewReplacer("L", "I")
 	for i := range evi.PSM {
+		searched := evi.PSM[i].Peptide
 		rec := recordMap[evi.PSM[i].Protein]
 		evi.PSM[i].ProteinID = rec.ID
 		evi.PSM[i].EntryName = rec.EntryName
@@ -625,7 +629,7 @@ func (evi *Evidence) UpdateLayerswithDatabase(dbBin, decoyTag string) {
 				}
 			}
 		}
-		updatedPeptideData[evi.PSM[i].Peptide] = peptideData{evi.PSM[i].ProteinStart, evi.PSM[i].ProteinEnd, sequenceAsObservedInProtein}
+		updatedPeptideData[searched] = peptideData{evi.PSM[i].ProteinStart, evi.PSM[i].ProteinEnd, sequenceAsObservedInProtein}
 
 		if hasILsubstitution {
 			evi.PSM[i] = updateAssignedModificationsAndMSFraggerLoc(evi.PSM[i], evi.PSM[i].Peptide)
@@ -692,13 +696,15 @@ func (evi *Evidence) UpdateLayerswithDatabase(dbBin, decoyTag string) {
 			tmp.MappedGenes[geneName] = struct{}{}
 		}
 
-		// update start and positions, sequence and modified sequence with correct values derived from the protein database
-		peptideData := updatedPeptideData[evi.Ions[i].Sequence]
-		tmp.ProteinStart, tmp.ProteinEnd = peptideData.Start, peptideData.End
-		newModifiedSequence, updateModifiedSequenceErr := updateModifiedSequence(tmp.Sequence, tmp.ModifiedSequence, peptideData.Sequence)
-		tmp.Sequence = peptideData.Sequence
-		if updateModifiedSequenceErr == nil {
-			tmp.ModifiedSequence = newModifiedSequence
+		// update start and end positions, sequence and modified sequence with the values the PSMs took
+		// from the protein they are reported on; an ion with no PSM keeps its own
+		if peptideData, ok := updatedPeptideData[evi.Ions[i].Sequence]; ok {
+			tmp.ProteinStart, tmp.ProteinEnd = peptideData.Start, peptideData.End
+			newModifiedSequence, updateModifiedSequenceErr := updateModifiedSequence(tmp.Sequence, tmp.ModifiedSequence, peptideData.Sequence)
+			tmp.Sequence = peptideData.Sequence
+			if updateModifiedSequenceErr == nil {
+				tmp.ModifiedSequence = newModifiedSequence
+			}
 		}
 	}
 
