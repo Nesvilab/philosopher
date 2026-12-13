@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -530,6 +531,67 @@ func PickedFDR(p id.ProtXML) id.ProtXML {
 // RazorCandidateMap is a list of razor candidates
 //type RazorCandidateMap map[string]RazorCandidate
 
+// razorProtein chooses the razor protein of a peptide that no protein holds with a weight above
+// 0.5, among mapped, the proteins the peptide maps to: the one with the highest group weight; of
+// those tied on it, the one with the most peptides; of those, a target before a decoy; and of
+// those, the first by group sibling ID and name. Each step chooses only among the proteins tied at
+// the step before. Comparing every mapped protein at a later step let a protein that had lost on
+// group weight win on peptides or on its name: 'a#rev_...' sorts before 'a#sp|...', so a decoy
+// holding the peptide with no weight took it, and the reports then dropped a peptide the filter
+// had kept as a target. The proteins listed only as indistinguishable from another or as parents
+// of the peptide carry no weight of their own (-1): one of them is chosen only when it is the one
+// protein mapped. An empty string means the peptide has no razor protein.
+func razorProtein(mapped map[string]raz.MappedProtein, decoyTag string) string {
+
+	proteins := uti.SortedKeys(mapped)
+	if len(proteins) == 1 {
+		return proteins[0]
+	}
+
+	proteins = withHighest(proteins, func(pt string) float64 { return mapped[pt].GW })
+	proteins = withHighest(proteins, func(pt string) float64 { return float64(mapped[pt].TNP) })
+	if len(proteins) == 0 {
+		return ""
+	}
+
+	if len(decoyTag) > 0 {
+		var targets []string
+		for _, pt := range proteins {
+			if !strings.HasPrefix(pt, decoyTag) {
+				targets = append(targets, pt)
+			}
+		}
+		if len(targets) > 0 {
+			proteins = targets
+		}
+	}
+
+	return slices.MinFunc(proteins, func(a, b string) int {
+		return strings.Compare(mapped[a].SID+"#"+a, mapped[b].SID+"#"+b)
+	})
+}
+
+// withHighest returns the proteins whose value is the highest of them, a value below 0, which a
+// protein without a weight of its own carries, never counting
+func withHighest(proteins []string, value func(string) float64) []string {
+
+	top := math.Inf(-1)
+	for _, pt := range proteins {
+		if v := value(pt); v >= 0 && v > top {
+			top = v
+		}
+	}
+
+	var highest []string
+	for _, pt := range proteins {
+		if value(pt) == top {
+			highest = append(highest, pt)
+		}
+	}
+
+	return highest
+}
+
 // RazorFilter classifies peptides as razor
 func RazorFilter(p id.ProtXML, minPepLen ...int) id.ProtXML {
 	pepLen := 7
@@ -620,97 +682,11 @@ func RazorFilter(p id.ProtXML, minPepLen ...int) id.ProtXML {
 			}
 		}
 
-		// 2nd pass: mark all cases with highest group weight in the list
+		// 2nd pass: a peptide no protein holds with a weight above 0.5 goes to the protein
+		// razorProtein chooses
 		for _, k := range rList {
-
-			_, ok := razorPair[k]
-			if !ok {
-
-				var topPT string
-				var topCount int
-				var topGW float64
-				var topTNP int
-				var topGWMap = make(map[float64]uint8)
-				var topTNPMap = make(map[int]uint8)
-
-				if len(r[k].MappedProteins) == 1 {
-
-					for pt := range r[k].MappedProteins {
-						razorPair[k] = pt
-					}
-
-				} else if len(r[k].MappedProteins) > 1 {
-
-					for pt, tnp := range r[k].MappedProteins {
-						if tnp.GW >= topGW {
-							topGW = tnp.GW
-							topPT = pt
-							topGWMap[topGW]++
-						}
-					}
-
-					var tie bool
-					if topGWMap[topGW] >= 2 {
-						tie = true
-					}
-
-					if !tie {
-						razorPair[k] = topPT
-
-					} else {
-
-						var tnpList []string
-						for pt := range r[k].MappedProteins {
-							tnpList = append(tnpList, pt)
-						}
-
-						sort.Strings(tnpList)
-
-						for _, pt := range tnpList {
-							if r[k].MappedProteins[pt].TNP >= topTNP {
-								topTNP = r[k].MappedProteins[pt].TNP
-								topPT = pt
-								topTNPMap[topTNP]++
-							}
-						}
-
-						var tie bool
-						if topTNPMap[topTNP] >= 2 {
-							tie = true
-						}
-
-						if !tie {
-
-							var mplist []string
-							for pt := range r[k].MappedProteins {
-								mplist = append(mplist, pt)
-							}
-							sort.Strings(mplist)
-
-							for _, pt := range mplist {
-								if r[k].MappedProteins[pt].TNP >= topCount {
-									topCount = r[k].MappedProteins[pt].TNP
-									topPT = pt
-								}
-							}
-
-							razorPair[k] = topPT
-
-						} else {
-
-							var idList []string
-							for protein, id := range r[k].MappedProteins {
-								idList = append(idList, fmt.Sprintf("%s#%s", id.SID, protein))
-							}
-
-							sort.Strings(idList)
-
-							id := strings.Split(idList[0], "#")
-							razorPair[k] = id[1]
-						}
-
-					}
-				}
+			if _, ok := razorPair[k]; !ok {
+				razorPair[k] = razorProtein(r[k].MappedProteins, p.DecoyTag)
 			}
 		}
 
