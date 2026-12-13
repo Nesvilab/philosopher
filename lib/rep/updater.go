@@ -498,6 +498,8 @@ func (evi *Evidence) UpdateLayerswithDatabase(dbBin, decoyTag string) {
 		Start    int    // Peptide start position in the protein
 		End      int    // Peptide end position in the protein
 		Sequence string // Peptide sequence as observed in the protein
+		PrevAA   string // The residue before the peptide in the protein
+		NextAA   string // The residue after the peptide in the protein
 	}
 	// keyed on the sequence the search reported, the one the ions and the peptides carry: the
 	// PSMs take the sequence as observed in the protein instead, which differs in I and L when the
@@ -629,7 +631,7 @@ func (evi *Evidence) UpdateLayerswithDatabase(dbBin, decoyTag string) {
 				}
 			}
 		}
-		updatedPeptideData[searched] = peptideData{evi.PSM[i].ProteinStart, evi.PSM[i].ProteinEnd, sequenceAsObservedInProtein}
+		updatedPeptideData[searched] = peptideData{evi.PSM[i].ProteinStart, evi.PSM[i].ProteinEnd, sequenceAsObservedInProtein, evi.PSM[i].PrevAA, evi.PSM[i].NextAA}
 
 		if hasILsubstitution {
 			evi.PSM[i] = updateAssignedModificationsAndMSFraggerLoc(evi.PSM[i], evi.PSM[i].Peptide)
@@ -696,10 +698,11 @@ func (evi *Evidence) UpdateLayerswithDatabase(dbBin, decoyTag string) {
 			tmp.MappedGenes[geneName] = struct{}{}
 		}
 
-		// update start and end positions, sequence and modified sequence with the values the PSMs took
-		// from the protein they are reported on; an ion with no PSM keeps its own
+		// update start and end positions, flanking residues, sequence and modified sequence with the
+		// values the PSMs took from the protein they are reported on; an ion with no PSM keeps its own
 		if peptideData, ok := updatedPeptideData[evi.Ions[i].Sequence]; ok {
 			tmp.ProteinStart, tmp.ProteinEnd = peptideData.Start, peptideData.End
+			tmp.PrevAA, tmp.NextAA = peptideData.PrevAA, peptideData.NextAA
 			newModifiedSequence, updateModifiedSequenceErr := updateModifiedSequence(tmp.Sequence, tmp.ModifiedSequence, peptideData.Sequence)
 			tmp.Sequence = peptideData.Sequence
 			if updateModifiedSequenceErr == nil {
@@ -730,6 +733,8 @@ func (evi *Evidence) UpdateLayerswithDatabase(dbBin, decoyTag string) {
 			evi.Peptides[i].ProteinStart = peptideData.Start
 			evi.Peptides[i].ProteinEnd = peptideData.End
 			evi.Peptides[i].Sequence = peptideData.Sequence
+			evi.Peptides[i].PrevAA = peptideData.PrevAA
+			evi.Peptides[i].NextAA = peptideData.NextAA
 		}
 
 		// update mapped genes
