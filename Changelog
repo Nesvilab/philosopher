@@ -74,9 +74,9 @@ Release notes for Philosopher v5.2.0
   counted the PSM, so their spectral count, intensity and isobaric channels were 0. ion.tsv and
   peptide.tsv now take the protein's spelling, with their modifications on its residues, and
   count their PSMs, and a spectral library built from peptide.tsv keeps them. 'abacus --peptide'
-  finds a data set's peptide under the protein's spelling when the data set has none of the
-  search's, and keeps apart two peptides that differ only in I and L, as a search that tells I
-  from L reports them.
+  joins each data set's peptide to the combined row of the spelling the search reported, so
+  combined_peptide.tsv lists it in the protein's spelling and counts its PSMs, and two peptides
+  that differ only in I and L keep their own rows.
 - ion.tsv and peptide.tsv take 'Prev AA' and 'Next AA' from their PSMs, as they take the protein
   positions: a peptide the razor assignment moved to another protein kept the flanking residues
   of the protein the search reported. A PSM moved to a protein whose last residue follows the

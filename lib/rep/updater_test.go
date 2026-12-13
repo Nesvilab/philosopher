@@ -102,8 +102,8 @@ func TestUpdateLayerswithDatabase_ILSpellingOfTheProtein(t *testing.T) {
 	if ion.Sequence != psm.Peptide || ion.ModifiedSequence != "ADKI[129]LKK" || ion.ProteinStart != 12 || ion.ProteinEnd != 18 {
 		t.Errorf("ion = %q %q %d-%d, want the PSM's ADKILKK ADKI[129]LKK 12-18", ion.Sequence, ion.ModifiedSequence, ion.ProteinStart, ion.ProteinEnd)
 	}
-	if pep.Sequence != psm.Peptide || pep.ProteinStart != 12 || pep.ProteinEnd != 18 {
-		t.Errorf("peptide = %q %d-%d, want the PSM's ADKILKK 12-18", pep.Sequence, pep.ProteinStart, pep.ProteinEnd)
+	if pep.Sequence != psm.Peptide || pep.ProteinStart != 12 || pep.ProteinEnd != 18 || pep.SearchedSequence != "ADKLLKK" {
+		t.Errorf("peptide = %q %d-%d searched as %q, want the PSM's ADKILKK 12-18, searched as ADKLLKK", pep.Sequence, pep.ProteinStart, pep.ProteinEnd, pep.SearchedSequence)
 	}
 	if len(ion.Spectra) != 1 || pep.Spc != 1 {
 		t.Errorf("spectral counts: ion %d, peptide %d, want the PSM counted in both", len(ion.Spectra), pep.Spc)
@@ -182,17 +182,21 @@ func TestUpdateLayerswithDatabase_FlanksOfTheRazorProtein(t *testing.T) {
 
 func TestRespellVariableModifications(t *testing.T) {
 
-	fixed := mod.Modification{Index: "C#2#160.0306", AminoAcid: "C", MassDiff: 57.0215, Position: 2, Type: mod.Assigned}
-	nterm := mod.Modification{Index: "N-term#43.0184", AminoAcid: "N-term", MassDiff: 42.0106, Type: mod.Assigned, Variable: true}
+	// AIKILKK, as the search spelled it ALKLLKK: positions 2 and 4 changed from L to I
+	fixed := mod.Modification{Index: "L#2#128.0950", AminoAcid: "L", MassDiff: 14.9997, Position: 2, Type: mod.Assigned}
+	nterm := mod.Modification{Index: "N-term#43.0184", AminoAcid: "N-term", MassDiff: 42.0106, Position: 1, Type: mod.Assigned, Variable: true}
+	foreign := mod.Modification{Index: "Z#2#129.0790", AminoAcid: "L", MassDiff: 15.9949, Position: 2, Type: mod.Assigned, Variable: true}
 	outside := mod.Modification{Index: "L#9#129.0790", AminoAcid: "L", MassDiff: 15.9949, Position: 9, Type: mod.Assigned, Variable: true}
 
-	got, changed := respellVariableModifications([]mod.Modification{fixed, oxidationOn4L, nterm, outside}, "ACKILKK")
+	got, changed := respellVariableModifications([]mod.Modification{fixed, oxidationOn4L, nterm, foreign, outside}, "AIKILKK")
 
 	if got[1].AminoAcid != "I" || got[1].Index != "I#4#129.0790" {
 		t.Errorf("oxidation = %s %s, want I I#4#129.0790", got[1].AminoAcid, got[1].Index)
 	}
-	if !reflect.DeepEqual(got[0], fixed) || !reflect.DeepEqual(got[2], nterm) || !reflect.DeepEqual(got[3], outside) {
-		t.Errorf("a fixed, a terminal and an out-of-range modification changed: %v", got)
+	for i, m := range []mod.Modification{fixed, nterm, foreign, outside} {
+		if g := got[[]int{0, 2, 3, 4}[i]]; !reflect.DeepEqual(g, m) {
+			t.Errorf("%s changed to %v: a fixed or terminal modification, one indexed on another residue and one outside the peptide keep theirs", m.Index, g)
+		}
 	}
 	if !reflect.DeepEqual(changed, map[int]string{4: "I"}) {
 		t.Errorf("changed positions = %v, want map[4:I]", changed)

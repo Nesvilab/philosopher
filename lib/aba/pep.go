@@ -166,18 +166,12 @@ func collectPeptideDatafromExperiments(datasets map[string]rep.PSMEvidenceList, 
 func SummarizeAttributes(evidences rep.CombinedPeptideEvidenceList, datasets map[string]rep.PSMEvidenceList, local string) rep.CombinedPeptideEvidenceList {
 
 	// the combined list spells a peptide as the search reported it, in combined.pep.xml, and a data
-	// set as the protein it is reported on holds it, which can differ in I and L. A combined row
-	// takes the data set's peptide of its own spelling; failing that, the one peptide of the data
-	// set that differs from it only in I and L, provided no other combined row has that spelling, and
-	// it then reports the data set's spelling. Two peptides that differ only in I and L are both
-	// real peptides when the search tells I from L, and each keeps its own row and its own counts.
-	ilKey := strings.NewReplacer("L", "I").Replace
-
+	// set as the protein it is reported on holds it, which can differ in I and L: a combined row
+	// takes the data set's peptide the search reported in the row's spelling, and reports the data
+	// set's spelling. A peptide that has no search spelling recorded is joined on its own.
 	searched := make([]string, len(evidences))
-	combined := make(map[string]struct{}, len(evidences))
 	for i := range evidences {
 		searched[i] = evidences[i].Sequence
-		combined[evidences[i].Sequence] = struct{}{}
 	}
 
 	chargeStates := make([]map[uint8]struct{}, len(evidences))
@@ -193,31 +187,23 @@ func SummarizeAttributes(evidences rep.CombinedPeptideEvidenceList, datasets map
 		evi.RestoreGranular()
 
 		// a decoy peptide is not reported in the data set, and the combined list holds no decoys
-		bySequence := make(map[string]*rep.PeptideEvidence)
-		byClass := make(map[string][]string)
+		bySearched := make(map[string]*rep.PeptideEvidence)
 		for j := range evi.Peptides {
 			if evi.Peptides[j].IsDecoy {
 				continue
 			}
-			sequence := evi.Peptides[j].Sequence
-			if _, ok := bySequence[sequence]; !ok {
-				byClass[ilKey(sequence)] = append(byClass[ilKey(sequence)], sequence)
+			sequence := evi.Peptides[j].SearchedSequence
+			if sequence == "" {
+				sequence = evi.Peptides[j].Sequence
 			}
-			bySequence[sequence] = &evi.Peptides[j]
+			bySearched[sequence] = &evi.Peptides[j]
 		}
 
 		for i := range evidences {
 
-			peptide, ok := bySequence[searched[i]]
+			peptide, ok := bySearched[searched[i]]
 			if !ok {
-				class := byClass[ilKey(searched[i])]
-				if len(class) != 1 {
-					continue
-				}
-				if _, listed := combined[class[0]]; listed {
-					continue
-				}
-				peptide = bySequence[class[0]]
+				continue
 			}
 
 			evidences[i].Sequence = peptide.Sequence
