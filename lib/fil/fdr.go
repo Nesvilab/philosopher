@@ -528,19 +528,14 @@ func PickedFDR(p id.ProtXML) id.ProtXML {
 	return p
 }
 
-// RazorCandidateMap is a list of razor candidates
-//type RazorCandidateMap map[string]RazorCandidate
-
 // razorProtein chooses the razor protein of a peptide that no protein holds with a weight above
 // 0.5, among mapped, the proteins the peptide maps to: the one with the highest group weight; of
-// those tied on it, the one with the most peptides; of those, a target before a decoy; and of
+// those tied on it, a target before a decoy; of those, the one with the most peptides; and of
 // those, the first by group sibling ID and name. Each step chooses only among the proteins tied at
-// the step before. Comparing every mapped protein at a later step let a protein that had lost on
-// group weight win on peptides or on its name: 'a#rev_...' sorts before 'a#sp|...', so a decoy
-// holding the peptide with no weight took it, and the reports then dropped a peptide the filter
-// had kept as a target. The proteins listed only as indistinguishable from another or as parents
-// of the peptide carry no weight of their own (-1): one of them is chosen only when it is the one
-// protein mapped. An empty string means the peptide has no razor protein.
+// the step before, so a decoy takes the peptide only when it holds it with more group weight than
+// every target. The proteins listed only as indistinguishable from another or as parents of the
+// peptide carry no weight of their own (-1): one of them is chosen only when it is the one protein
+// mapped. An empty string means the peptide has no razor protein.
 func razorProtein(mapped map[string]raz.MappedProtein, decoyTag string) string {
 
 	proteins := uti.SortedKeys(mapped)
@@ -549,7 +544,6 @@ func razorProtein(mapped map[string]raz.MappedProtein, decoyTag string) string {
 	}
 
 	proteins = withHighest(proteins, func(pt string) float64 { return mapped[pt].GW })
-	proteins = withHighest(proteins, func(pt string) float64 { return float64(mapped[pt].TNP) })
 	if len(proteins) == 0 {
 		return ""
 	}
@@ -557,13 +551,17 @@ func razorProtein(mapped map[string]raz.MappedProtein, decoyTag string) string {
 	if len(decoyTag) > 0 {
 		var targets []string
 		for _, pt := range proteins {
-			if !strings.HasPrefix(pt, decoyTag) {
+			if !cla.IsDecoy(pt, decoyTag) {
 				targets = append(targets, pt)
 			}
 		}
 		if len(targets) > 0 {
 			proteins = targets
 		}
+	}
+
+	if most := withHighest(proteins, func(pt string) float64 { return float64(mapped[pt].TNP) }); len(most) > 0 {
+		proteins = most
 	}
 
 	return slices.MinFunc(proteins, func(a, b string) int {
