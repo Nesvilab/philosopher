@@ -289,6 +289,7 @@ type PeptideEvidence struct {
 	Labels                 *iso.Labels
 	PhosphoLabels          *iso.Labels
 	Modifications          mod.ModificationsSlice
+	SearchedSequence       string // the sequence as the search reported it, before it takes the spelling of its protein
 }
 
 // PeptideEvidenceList ...

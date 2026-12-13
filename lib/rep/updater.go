@@ -736,7 +736,12 @@ func (evi *Evidence) UpdateLayerswithDatabase(dbBin, decoyTag string) {
 			evi.Peptides[i].IsDecoy = true
 		}
 
-		if peptideData, ok := updatedPeptideData[evi.Peptides[i].Sequence]; ok {
+		// abacus joins the data sets' peptides to the combined list, which keeps the search's spelling, on it
+		if evi.Peptides[i].SearchedSequence == "" {
+			evi.Peptides[i].SearchedSequence = evi.Peptides[i].Sequence
+		}
+
+		if peptideData, ok := updatedPeptideData[evi.Peptides[i].SearchedSequence]; ok {
 			evi.Peptides[i].ProteinStart = peptideData.Start
 			evi.Peptides[i].ProteinEnd = peptideData.End
 			if evi.Peptides[i].Sequence != peptideData.Sequence {
