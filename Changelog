@@ -58,6 +58,20 @@ Release notes for Philosopher v5.2.0
   which filters what the first pass kept.
 - A PSM whose probability the pepXML wrote as "nan" is scored 0, with a warning. It used to set
   the FDR threshold of its whole list to NaN, which no PSM reaches.
+- Fix the razor assignment of a peptide no protein holds with a weight above 0.5. Of the
+  proteins tied on group weight it took the one with the most peptides of all the proteins the
+  peptide maps to, and of those tied on peptides the first by group sibling ID and name, again of
+  all of them, so that a protein that had lost on group weight or on peptides could win. As a
+  decoy's name (rev_sp|...) sorts before that of a UniProt target (sp|...), a decoy holding the
+  peptide with no weight could win this way, and the reports then dropped a peptide the filter
+  had kept as a target. Each tie-break now chooses among the proteins tied at the step before,
+  and a target goes before a decoy tied with it on group weight and peptides; a decoy holding the
+  peptide with more weight than any target, or with more peptides at the same weight, still
+  takes it. The proteins that lose razor peptides change the protein FDR and the protein
+  q-values: one that held them with no weight leaves protein.tsv, and one that held them at a
+  lower group weight than another protein can fail the protein FDR, and take its other PSMs with
+  it.
+
 
 
 Release notes for Philosopher v5.1.2
