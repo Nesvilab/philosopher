@@ -58,29 +58,31 @@ Release notes for Philosopher v5.2.0
   which filters what the first pass kept.
 - A PSM whose probability the pepXML wrote as "nan" is scored 0, with a warning. It used to set
   the FDR threshold of its whole list to NaN, which no PSM reaches.
-- Fix the razor assignment of a peptide no protein holds with a weight above 0.5. Of the
-  proteins tied on group weight it took the one with the most peptides of all the proteins the
-  peptide maps to, and of those tied on peptides the first by group sibling ID and name, again of
-  all of them, so that a protein that had lost on group weight or on peptides could win. As a
-  decoy's name (rev_sp|...) sorts before that of a UniProt target (sp|...), a decoy holding the
-  peptide with no weight could win this way, and the reports then dropped a peptide the filter
-  had kept as a target. Each tie-break now chooses among the proteins tied at the step before,
-  and a target goes before a decoy tied with it on group weight and peptides; a decoy holding the
-  peptide with more weight than any target, or with more peptides at the same weight, still
-  takes it. The proteins that lose razor peptides change the protein FDR and the protein
-  q-values: one that held them with no weight leaves protein.tsv, and one that held them at a
-  lower group weight than another protein can fail the protein FDR, and take its other PSMs with
-  it.
+- Fix the razor assignment of a peptide no protein holds with a weight above 0.5. It goes to the
+  protein with the highest group weight; of those tied on it, to a target before a decoy; then to
+  the one with the most peptides; then to the first by group sibling ID and name. Each step used
+  to compare every protein the peptide maps to, so a protein that had lost on group weight could
+  still win on peptides or on its name, a decoy (rev_...) among them, and the reports then
+  dropped a peptide the filter had kept as a target. A decoy now takes the peptide only when it
+  holds it with more group weight than every target. The proteins that lose razor peptides change
+  the protein FDR of protein.tsv and of combined_protein.tsv: one that held them with no weight
+  drops out, and one that held them with less group weight than another protein can fail the
+  protein FDR and take its other PSMs with it.
 - Fix the reports of a peptide the search spelled, in I and L, as in a protein other than the one
-  it is reported on, a decoy for one. psm.tsv took the spelling of the protein, while ion.tsv and
-  peptide.tsv kept that of the search: the ion lost its sequence and its protein positions, the
-  peptide its positions, and neither counted the PSM, which showed as a spectral count of 0.
-  All three reports now take the spelling of the protein, and 'abacus --peptide' finds a data
-  set's peptides under it, reading I as L, so that combined_peptide.tsv lists them in that
-  spelling and counts their PSMs.
-- ion.tsv and peptide.tsv take 'Prev AA' and 'Next AA' from the PSMs, as they take the protein
+  it is reported on. psm.tsv took the protein's spelling, while ion.tsv and peptide.tsv kept the
+  search's: the ion lost its sequence and positions, the peptide its positions, and neither
+  counted the PSM, so their spectral count, intensity and isobaric channels were 0. ion.tsv and
+  peptide.tsv now take the protein's spelling, with their modifications on its residues, and
+  count their PSMs, and a spectral library built from peptide.tsv keeps them. 'abacus --peptide'
+  finds a data set's peptide under the protein's spelling when the data set has none of the
+  search's, and keeps apart two peptides that differ only in I and L, as a search that tells I
+  from L reports them.
+- ion.tsv and peptide.tsv take 'Prev AA' and 'Next AA' from their PSMs, as they take the protein
   positions: a peptide the razor assignment moved to another protein kept the flanking residues
-  of the protein the search reported, next to its positions in the new one.
+  of the protein the search reported. A PSM moved to a protein whose last residue follows the
+  peptide now takes that residue as 'Next AA', not '-'.
+- 'abacus --peptide' no longer counts a data set's decoy peptides, which its own reports leave
+  out, in combined_peptide.tsv.
 
 
 Release notes for Philosopher v5.1.2
