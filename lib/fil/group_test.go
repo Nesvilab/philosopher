@@ -210,9 +210,14 @@ func TestParseModListNormalizesTheMass(t *testing.T) {
 
 	set := parseModList("M:15.99491,n:42.01,C-term:0.9840")
 
-	for _, want := range []string{"M:15.9949", "n:42.0100", "c:0.9840"} {
-		if _, ok := set.keys[want]; !ok {
-			t.Errorf("parseModList did not produce %q, got %v", want, set.keys)
+	wantSites := map[string][]float64{"M": {15.99491}, "n": {42.01}, "c": {0.9840}}
+	if !reflect.DeepEqual(set.bySite, wantSites) {
+		t.Errorf("parseModList by site = %v, want %v", set.bySite, wantSites)
+	}
+
+	for _, m := range []mod.Modification{variableMod("M", 15.9949), variableMod("N-term", 42.0106), variableMod("C-term", 0.9840)} {
+		if !set.names(m.AminoAcid, m.MassDiff) {
+			t.Errorf("--mods does not name %s %.4f", m.AminoAcid, m.MassDiff)
 		}
 	}
 
@@ -295,7 +300,7 @@ func TestAssignGroups(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.vars, ","), func(t *testing.T) {
 
-			AssignGroups(psms, tt.vars, "M:15.9949")
+			AssignGroups(psms, tt.vars, "M:15.9949", mod.Modifications{})
 
 			for i := range psms {
 				if psms[i].Class != tt.want[i] {

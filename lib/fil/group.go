@@ -12,6 +12,7 @@ import (
 
 	"github.com/Nesvilab/philosopher/lib/dat"
 	"github.com/Nesvilab/philosopher/lib/id"
+	"github.com/Nesvilab/philosopher/lib/mod"
 	"github.com/Nesvilab/philosopher/lib/sys"
 	"github.com/Nesvilab/philosopher/lib/uti"
 
@@ -57,6 +58,14 @@ const (
 	// few ppm, an order below the mass differences that tell two modifications apart.
 	unassignedDeltaMassTolerance = 0.01
 )
+
+// siteMassTolerance is how far, in Da, the mass of a modification on a site may sit from the mass
+// --mods names there and still be that modification. Both are the same stated mass, written by
+// different programs: a pepXML header is read into four decimals by cutting the fifth, where
+// --mods usually carries a rounded one, PTMProphet writes the header from constants of its own,
+// and the mass of a site with a fixed modification is a sum. Those differences stay below 0.002
+// Da, and the closest two modifications of one residue, phospho and sulfo, are 0.0095 Da apart.
+const siteMassTolerance = 0.002
 
 // groupOff are the values that ask for no grouping at all. --group was a boolean before it
 // took variables, so a configuration file written for an earlier version carries one of them
@@ -225,10 +234,12 @@ func AssignProteinEvidence(p id.PepIDListPtrs, pe map[string]int32, decoyTag str
 
 // AssignGroups labels every PSM with the group it belongs to, the combination of the values
 // its vars take, and stores the label on the PSM for the filtering and the reports to read.
-// mods is the value of --mods, the modifications GroupMods counts as common.
-func AssignGroups(p id.PepIDListPtrs, vars []string, mods string) {
+// mods is the value of --mods, the modifications GroupMods counts as common, and declared holds
+// the modifications the pepXML headers declare, which is where the fixed ones are read from.
+func AssignGroups(p id.PepIDListPtrs, vars []string, mods string, declared mod.Modifications) {
 
 	common := parseModList(mods)
+	common.fixed = fixedMasses(declared)
 
 	for _, psm := range p {
 
@@ -291,25 +302,32 @@ func modificationProfile(psm *id.PeptideIdentification, common commonMods) strin
 }
 
 // commonMods is the --mods list in the two shapes the modification profile reads it in: the
-// site-and-mass keys a modification the search assigned is looked up by, and the masses on
-// their own, which is all an unassigned delta mass can be matched against.
+// masses named on each site, which a modification the search assigned is looked up in, and all
+// the masses on their own, which is all an unassigned delta mass can be matched against. fixed
+// holds the masses of the fixed modifications of each site. The sites are spelled as modSite
+// spells them.
 type commonMods struct {
-	keys   map[string]struct{}
+	bySite map[string][]float64
 	masses []float64
+	fixed  map[string][]float64
 }
 
-// names tells whether --mods holds the modification of this site and this mass.
+// names tells whether --mods holds the modification of this site and this mass. On a site that
+// also has a fixed modification, MSFragger 4.5 and later state the whole mass of the site, fixed
+// and variable together, where earlier versions stated the variable one alone, and --mods can be
+// written either way. So the mass is looked up as it stands and without the fixed modification. A
+// terminus can have two fixed masses, with and without the one of the protein terminus.
 func (c commonMods) names(site string, mass float64) bool {
-	_, ok := c.keys[modKey(site, mass)]
-	return ok
-}
 
-// weighs tells whether --mods holds a modification of this mass, whichever site it named it
-// on. It is how an unassigned delta mass meets the list.
-func (c commonMods) weighs(mass float64) bool {
+	site = modSite(site)
+	named := c.bySite[site]
 
-	for _, m := range c.masses {
-		if math.Abs(mass-m) <= unassignedDeltaMassTolerance {
+	if holdsMass(named, mass, siteMassTolerance) {
+		return true
+	}
+
+	for _, f := range c.fixed[site] {
+		if holdsMass(named, mass-f, siteMassTolerance) {
 			return true
 		}
 	}
@@ -317,49 +335,73 @@ func (c commonMods) weighs(mass float64) bool {
 	return false
 }
 
-// parseModList reads the value of --mods, a comma-separated list of <site>:<mass> entries.
+// weighs tells whether --mods holds a modification of this mass, whichever site it named it
+// on. It is how an unassigned delta mass, which never includes a fixed modification, meets the
+// list.
+func (c commonMods) weighs(mass float64) bool {
+	return holdsMass(c.masses, mass, unassignedDeltaMassTolerance)
+}
+
+// holdsMass tells whether one of masses sits within tolerance of mass.
+func holdsMass(masses []float64, mass, tolerance float64) bool {
+	return slices.ContainsFunc(masses, func(m float64) bool {
+		return math.Abs(mass-m) <= tolerance
+	})
+}
+
+// fixedMasses returns the masses of the fixed modifications among declared, by site.
+func fixedMasses(declared mod.Modifications) map[string][]float64 {
+
+	fixed := make(map[string][]float64)
+
+	for _, m := range declared.Index {
+		if !m.Variable {
+			site := modSite(m.AminoAcid)
+			fixed[site] = append(fixed[site], m.MassDiff)
+		}
+	}
+
+	return fixed
+}
+
+// parseModList reads the value of --mods, a comma-separated list of <site>:<mass> entries. An
+// entry that is not one names no modification.
 func parseModList(mods string) commonMods {
 
-	set := commonMods{keys: make(map[string]struct{})}
+	set := commonMods{bySite: make(map[string][]float64)}
 
 	for _, raw := range strings.Split(mods, ",") {
 
-		entry := strings.TrimSpace(raw)
-		if len(entry) == 0 {
-			continue
-		}
-
-		site, mass, ok := strings.Cut(entry, ":")
+		site, mass, ok := strings.Cut(raw, ":")
 		if !ok {
-			set.keys[entry] = struct{}{}
 			continue
 		}
 
 		v, err := strconv.ParseFloat(strings.TrimSpace(mass), 64)
 		if err != nil {
-			set.keys[entry] = struct{}{}
 			continue
 		}
 
-		set.keys[modKey(strings.TrimSpace(site), v)] = struct{}{}
+		site = modSite(strings.TrimSpace(site))
+		set.bySite[site] = append(set.bySite[site], v)
 		set.masses = append(set.masses, v)
 	}
 
 	return set
 }
 
-// modKey names a modification by its site and mass, the terminal sites written n and c, so
-// that a --mods entry and the modification of a PSM meet in the same spelling.
-func modKey(site string, mass float64) string {
+// modSite spells the site of a modification, the terminal ones written n and c, so that a
+// --mods entry and the modification of a PSM meet in the same spelling.
+func modSite(site string) string {
 
 	switch site {
 	case "N-term", "n-term":
-		site = "n"
+		return "n"
 	case "C-term", "c-term":
-		site = "c"
+		return "c"
 	}
 
-	return fmt.Sprintf("%s:%.4f", site, mass)
+	return site
 }
 
 // groupsOf splits the entries by the group AssignGroups labelled them with, keeping the keys
