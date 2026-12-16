@@ -17,6 +17,9 @@ Release notes for Philosopher v5.2.0
   Da is common when '--mods' names a modification of that mass and rare when none does. It is
   how a labile modification, a glycan above all, reaches the stratification, since such a mass
   stays on the precursor instead of being written on a residue.
+- '--group mods' matches a modification with '--mods' within 0.002 Da, so a mass rounded to four
+  decimals names it, and on a residue or terminus that also has a fixed modification '--mods' can
+  give the mass of the variable modification alone or the whole mass of the site.
 - Stratify the sequential filter by group as well, so that group FDR is no longer undone by the
   second pass.
 - The group FDR does not work with the 2D filter: 'filter --group' with '--2d', or with a

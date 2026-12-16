@@ -85,7 +85,7 @@ func Run(f met.Data) met.Data {
 			protXML = ReadProtXMLInput(f.Filter.Pox, f.Filter.Tag, f.Filter.Weight, f.Filter.MinPepLen)
 		}
 	}()
-	pepid, searchEngine := id.ReadPepXMLInput(f.Filter.Pex, f.Filter.Tag, f.Temp, f.Filter.Model)
+	pepid, searchEngine, declaredMods := id.ReadPepXMLInput(f.Filter.Pex, f.Filter.Tag, f.Temp, f.Filter.Model)
 	wg.Wait()
 
 	f.SearchEngine = searchEngine
@@ -102,7 +102,7 @@ func Run(f met.Data) met.Data {
 
 	if grouped {
 		logrus.Info("Stratifying the FDR filtering by ", strings.Join(groupVars, ", "))
-		AssignGroups(pepid, groupVars, f.Filter.Mods)
+		AssignGroups(pepid, groupVars, f.Filter.Mods, declaredMods)
 	}
 
 	pepTDFile := filepath.Join(f.Home, PeptideTargetDecoyFile)

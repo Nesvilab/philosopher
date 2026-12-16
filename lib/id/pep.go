@@ -358,8 +358,9 @@ func zeroNaNProbabilities(list PepIDList) int {
 	return n
 }
 
-// ReadPepXMLInput reads one or more fies and organize the data into PSM list
-func ReadPepXMLInput(xmlFile, decoyTag, temp string, models bool) (PepIDListPtrs, string) {
+// ReadPepXMLInput reads one or more fies and organize the data into PSM list. It also returns the
+// search engine and the modifications the headers of the files declare.
+func ReadPepXMLInput(xmlFile, decoyTag, temp string, models bool) (PepIDListPtrs, string, mod.Modifications) {
 
 	var files = make(map[string]struct{})
 	var params []spc.Parameter
@@ -463,7 +464,7 @@ func ReadPepXMLInput(xmlFile, decoyTag, temp string, models bool) (PepIDListPtrs
 	sort.Sort(pepXML.PeptideIdentification)
 	pepXML.Serialize()
 
-	return pepXML.PeptideIdentification, searchEngine
+	return pepXML.PeptideIdentification, searchEngine, pepXML.Modifications
 }
 
 // mergeModifications combines the modifications declared by each pepXML file, given in file
