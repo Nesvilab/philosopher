@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -205,11 +204,27 @@ func (p *MsData) Read(f string) {
 	var spectra Spectra
 	sl := xml.MzML.Run.SpectrumList
 
+	// the scan number and index of each spectrum by native ID, which a precursor's spectrumRef names
+	type scanIndex struct{ scan, index string }
+	byID := make(map[string]scanIndex, len(sl.Spectrum))
+
 	for _, i := range sl.Spectrum {
 
 		spectrum := processSpectrum(i)
 
 		spectra = append(spectra, spectrum)
+
+		byID[i.ID] = scanIndex{spectrum.Scan, spectrum.Index}
+	}
+
+	// a precursor scan the file does not hold, one a filter removed for instance, is left empty
+	for k, i := range sl.Spectrum {
+		if len(i.PrecursorList.Precursor) > 0 && len(i.PrecursorList.Precursor[0].SpectrumRef) > 0 {
+			if parent, ok := byID[i.PrecursorList.Precursor[0].SpectrumRef]; ok {
+				spectra[k].Precursor.ParentScan = parent.scan
+				spectra[k].Precursor.ParentIndex = parent.index
+			}
+		}
 	}
 
 	if len(spectra) == 0 {
@@ -226,10 +241,10 @@ func processSpectrum(mzSpec psi.Spectrum) Spectrum {
 
 	spec.Index = string(mzSpec.Index)
 
+	// number the spectrum as MSFragger does, so that it matches the scan numbers of the PSMs
 	indexStr := string(mzSpec.Index)
 	indexInt, _ := strconv.Atoi(indexStr)
-	indexInt++
-	spec.Scan = string(strconv.Itoa(indexInt))
+	spec.Scan = strconv.Itoa(ScanIdNum(mzSpec.ID, indexInt+1))
 
 	for _, j := range mzSpec.CVParam {
 		if string(j.Accession) == "MS:1000511" {
@@ -251,19 +266,9 @@ func processSpectrum(mzSpec psi.Spectrum) Spectrum {
 		}
 	}
 
+	// Read sets the parent scan and index once it holds every spectrum of the file
 	spec.Precursor = Precursor{}
 	if len(mzSpec.PrecursorList.Precursor) > 0 {
-
-		if len(mzSpec.PrecursorList.Precursor[0].SpectrumRef) > 0 {
-
-			scanRG := regexp.MustCompile(`scan=(.+)`)
-			match := scanRG.FindStringSubmatch(mzSpec.PrecursorList.Precursor[0].SpectrumRef)
-
-			spec.Precursor.ParentScan = match[1]
-			pi, _ := strconv.Atoi(match[1])
-			pi = (pi - 1)
-			spec.Precursor.ParentIndex = strconv.Itoa(pi)
-		}
 
 		for _, j := range mzSpec.PrecursorList.Precursor[0].IsolationWindow.CVParam {
 

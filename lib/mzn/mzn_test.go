@@ -1,6 +1,8 @@
 package mzn_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Nesvilab/philosopher/lib/mzn"
@@ -11,14 +13,31 @@ import (
 var msd mzn.MsData
 var spec mzn.Spectrum
 
+// the fixture sits in test/wrksp, which SetupTestEnv makes the working directory; it is not in the
+// repository, and Read exits the process when the file is missing
+const fixture = "z04397_tc-o238g-setB_MS3.mzML"
+
 func TestRawFileParsing(t *testing.T) {
 
+	if _, e := os.Stat(filepath.Join("..", "..", "test", "wrksp", fixture)); e != nil {
+		t.Skipf("fixture not found: %v", e)
+	}
+
 	tes.SetupTestEnv()
-	msd.Read("z04397_tc-o238g-setB_MS3.mzML")
+	msd.Read(fixture)
 
 }
 
+// skipWithoutFixture skips a test of the spectra TestRawFileParsing reads when it read none
+func skipWithoutFixture(t *testing.T) {
+	if len(msd.Spectra) == 0 {
+		t.Skipf("TestRawFileParsing did not read %s", fixture)
+	}
+}
+
 func TestMS1Spectra(t *testing.T) {
+
+	skipWithoutFixture(t)
 
 	for _, i := range msd.Spectra {
 		if i.Index == "100" && i.Scan == "101" {
@@ -51,6 +70,8 @@ func TestMS1Spectra(t *testing.T) {
 }
 
 func TestMS2Spectra(t *testing.T) {
+
+	skipWithoutFixture(t)
 
 	for _, i := range msd.Spectra {
 		if i.Index == "101" && i.Scan == "102" {

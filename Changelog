@@ -1,4 +1,4 @@
-Release notes for Philosopher v5.2.0
+Release notes for Philosopher v5.2.1
 
 - Overhaul the group FDR filtering: 'filter --group' now takes a comma-separated list of the
   variables to stratify by, one or more of 'ntt' (number of enzymatic termini), 'pe' (Protein
@@ -86,6 +86,15 @@ Release notes for Philosopher v5.2.0
   peptide now takes that residue as 'Next AA', not '-'.
 - 'abacus --peptide' no longer counts a data set's decoy peptides, which its own reports leave
   out, in combined_peptide.tsv.
+- Number the spectra of an mzML file as MSFragger does, so that 'labelquant' and 'freequant'
+  find the spectrum of each PSM: a spectrum takes the number its native ID carries, the scan of
+  a Thermo ID for one, or N plus one for msconvert's 'index=N', which counts from 0, as
+  MSFragger 4.5.1 and later number it, and its index plus one only when the ID has no number
+  MSFragger reads, as with SCIEX WIFF and Bruker timsTOF IDs. Both took the index plus one,
+  which in a file a filter removed spectra from is not the scan of the PSM, so they quantified
+  another spectrum. The precursor scan of a spectrum is that of the spectrum its spectrumRef
+  names, and is left empty when the file does not hold it; a spectrumRef without 'scan=' used to
+  crash the reading.
 
 
 Release notes for Philosopher v5.1.2
