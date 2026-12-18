@@ -1225,11 +1225,17 @@ func calculateIonPurity(d, f string, mz mzn.MsData, evi []rep.PSMEvidence) []rep
 			// left-pad the spectrum scan
 			paddedScan := fmt.Sprintf("%05s", mz.Spectra[i].Scan)
 
-			// left-pad the precursor spectrum index
-			paddedPI := fmt.Sprintf("%05s", mz.Spectra[i].Precursor.ParentIndex)
+			// left-pad the precursor spectrum index and scan; those of a precursor that names no
+			// spectrum stay empty, as padded they would name spectrum 0
+			paddedPI := mz.Spectra[i].Precursor.ParentIndex
+			if paddedPI != "" {
+				paddedPI = fmt.Sprintf("%05s", paddedPI)
+			}
 
-			// left-pad the precursor spectrum scan
-			paddedPS := fmt.Sprintf("%05s", mz.Spectra[i].Precursor.ParentScan)
+			paddedPS := mz.Spectra[i].Precursor.ParentScan
+			if paddedPS != "" {
+				paddedPS = fmt.Sprintf("%05s", paddedPS)
+			}
 
 			mz.Spectra[i].Index = paddedIndex
 			mz.Spectra[i].Scan = paddedScan

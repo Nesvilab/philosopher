@@ -274,6 +274,12 @@ func prepareLabelStructureWithMS3(dir, format, brand, plex string, tol float64, 
 	for _, i := range mz.Spectra {
 		if i.Level == "3" {
 
+			// an MS3 scan whose precursor names no spectrum has no MS2 scan to give its reporter
+			// ions to; its padded empty precursor scan, "00000", would name spectrum 0
+			if i.Precursor.ParentScan == "" {
+				continue
+			}
+
 			var labelData iso.Labels
 			if brand == "tmt" {
 				labelData = tmt.New(plex)
