@@ -3,6 +3,7 @@ package mzn_test
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/Nesvilab/philosopher/lib/mzn"
@@ -10,34 +11,48 @@ import (
 	"github.com/Nesvilab/philosopher/lib/uti"
 )
 
-var msd mzn.MsData
-var spec mzn.Spectrum
-
 // the fixture sits in test/wrksp, which SetupTestEnv makes the working directory; it is not in the
 // repository, and Read exits the process when the file is missing
 const fixture = "z04397_tc-o238g-setB_MS3.mzML"
 
-func TestRawFileParsing(t *testing.T) {
+var (
+	fixtureOnce sync.Once
+	fixtureData mzn.MsData
+	fixtureErr  error
+)
 
-	if _, e := os.Stat(filepath.Join("..", "..", "test", "wrksp", fixture)); e != nil {
-		t.Skipf("fixture not found: %v", e)
+// readFixture reads the fixture once, for whichever test asks for it first, so that each test runs
+// alone as well; it skips the test when the fixture is missing
+func readFixture(t *testing.T) mzn.MsData {
+
+	t.Helper()
+
+	fixtureOnce.Do(func() {
+		if _, fixtureErr = os.Stat(filepath.Join("..", "..", "test", "wrksp", fixture)); fixtureErr != nil {
+			return
+		}
+		tes.SetupTestEnv()
+		fixtureData.Read(fixture)
+	})
+
+	if fixtureErr != nil {
+		t.Skipf("fixture not found: %v", fixtureErr)
 	}
 
-	tes.SetupTestEnv()
-	msd.Read(fixture)
-
+	return fixtureData
 }
 
-// skipWithoutFixture skips a test of the spectra TestRawFileParsing reads when it read none
-func skipWithoutFixture(t *testing.T) {
-	if len(msd.Spectra) == 0 {
-		t.Skipf("TestRawFileParsing did not read %s", fixture)
-	}
+func TestRawFileParsing(t *testing.T) {
+
+	readFixture(t)
+
 }
 
 func TestMS1Spectra(t *testing.T) {
 
-	skipWithoutFixture(t)
+	msd := readFixture(t)
+
+	var spec mzn.Spectrum
 
 	for _, i := range msd.Spectra {
 		if i.Index == "100" && i.Scan == "101" {
@@ -71,7 +86,9 @@ func TestMS1Spectra(t *testing.T) {
 
 func TestMS2Spectra(t *testing.T) {
 
-	skipWithoutFixture(t)
+	msd := readFixture(t)
+
+	var spec mzn.Spectrum
 
 	for _, i := range msd.Spectra {
 		if i.Index == "101" && i.Scan == "102" {
