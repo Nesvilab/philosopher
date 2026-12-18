@@ -6,8 +6,7 @@ BINARY = philosopher
 VERSION = $(shell date +%Y%m%d)
 BUILD = $(shell  date +%Y%m%d%H%M)
 
-TAG = v5.2.0
-RC = RC6
+TAG = v5.2.1
 
 LDFLAGS = -ldflags "-w -s -extldflags -static -X main.version=${TAG} -X main.build=${BUILD}"
 
@@ -63,7 +62,7 @@ linux:
 .PHONY: windows
 windows:
 	env CGO_ENABLED=0 gox -os="windows" ${LDFLAGS} -arch=amd64 -output philosopher-${TAG}
-	mv philosopher-${TAG}-${RC}.exe ~/bin/
+	mv philosopher-${TAG}.exe ~/bin/
 
 .PHONY: all
 all:
