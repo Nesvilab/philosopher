@@ -262,8 +262,10 @@ func getProteinName(header string, class dbtype, verb bool) (match string) {
 	return match
 }
 
-var getEntryNameEnsembl = regexp.MustCompile(`(ENSP\w+\.?[^|])`)
-var getEntryNameCptacEnsembl = regexp.MustCompile(`(ENSP\w+\.?[^|])`)
+// An Ensembl id runs to the next '|' or whitespace, so its whole version is kept
+// (ENSP00000306285.13, not ENSP00000306285.1).
+var getEntryNameEnsembl = regexp.MustCompile(`(ENSP[^|\s]+)`)
+var getEntryNameCptacEnsembl = regexp.MustCompile(`(ENSP[^|\s]+)`)
 var getEntryNameNcbi = regexp.MustCompile(`(\w{2}_\d{1,10}\.?(\d{1,2})?)`)
 var getEntryNameUniprot = regexp.MustCompile(`\w+\|.+?\|(.+?)\s`)
 var getEntryNameUniref = regexp.MustCompile(`(UniRef\w+)`)
@@ -313,8 +315,8 @@ func getEntryName(header string, class dbtype, verb bool) (match string) {
 	return match
 }
 
-var getIDEnsembl = regexp.MustCompile(`(ENSP\w+\.?[^|])`)
-var getIDCptacEnsembl = regexp.MustCompile(`(ENSP\w+\.?[^|])`)
+var getIDEnsembl = regexp.MustCompile(`(ENSP[^|\s]+)`)
+var getIDCptacEnsembl = regexp.MustCompile(`(ENSP[^|\s]+)`)
 var getIDNcbi = regexp.MustCompile(`(\w{2}_\d{1,10}\.?(\d{1,2})?)`)
 var getIDUniprot = regexp.MustCompile(`[sp|tr]\|(.+?)\|`)
 var getIDUniref = regexp.MustCompile(`(UniRef\w+)`)

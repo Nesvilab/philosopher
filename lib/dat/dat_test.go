@@ -155,3 +155,48 @@ func TestProcessHeader_ProteinExistence(t *testing.T) {
 		})
 	}
 }
+
+func TestProcessHeader_EnsemblID(t *testing.T) {
+	tests := []struct {
+		name   string
+		header string
+		want   string
+	}{
+		{
+			name:   "GENCODE, one-digit version",
+			header: "ENSP00000312506.5|ENST00000308508.5|ENSG00000173546.7|OTTHUMG00000142836.1|OTTHUMT00000286472.1|CSPG4-201|CSPG4|2322|chr15:75674322-75675552:-|GN=CSPG4|chondroitin sulfate proteoglycan 4 PE=1",
+			want:   "ENSP00000312506.5",
+		},
+		{
+			name:   "GENCODE, two-digit version",
+			header: "ENSP00000306285.13|ENST00000303177.13|ENSG00000171303.7|OTTHUMG00000013287.1|OTTHUMT00000036853.2|KCNK3-201|KCNK3|394|GN=KCNK3|potassium channel PE=1",
+			want:   "ENSP00000306285.13",
+		},
+		{
+			name:   "GENCODE decoy",
+			header: "rev_ENSP00000306285.13|ENST00000303177.13|ENSG00000171303.7|KCNK3-201|KCNK3|394",
+			want:   "ENSP00000306285.13",
+		},
+		{
+			name:   "Ensembl, two-digit version",
+			header: "ENSP00000283179.10 pep chromosome:GRCh38:1:100:200:1 gene:ENSG00000001.2",
+			want:   "ENSP00000283179.10",
+		},
+		{
+			name:   "Ensembl, no version",
+			header: "ENSP00000283179 pep chromosome:GRCh38:1:100:200:1 gene:ENSG00000001",
+			want:   "ENSP00000283179",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := ProcessHeader(tt.header, "", Classify(tt.header, "rev_"), "rev_", false)
+			if r.ID != tt.want {
+				t.Errorf("ID = %q, want %q", r.ID, tt.want)
+			}
+			if r.EntryName != tt.want {
+				t.Errorf("EntryName = %q, want %q", r.EntryName, tt.want)
+			}
+		})
+	}
+}
