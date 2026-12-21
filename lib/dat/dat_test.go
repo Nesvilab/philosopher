@@ -200,3 +200,64 @@ func TestProcessHeader_EnsemblID(t *testing.T) {
 		})
 	}
 }
+
+// Every header whose first word has exactly three '|' fields is read as UniProt's db|ACC|NAME,
+// whatever its first field; a header of no other shape changes.
+func TestProcessHeader_ThreeFields(t *testing.T) {
+	tests := []struct {
+		name, header                     string
+		id, entryName, description, gene string
+	}{
+		{"custom database", "CUSTOM1|ACC1|NAME1 a custom protein OS=Homo sapiens GN=CUST1 PE=2",
+			"ACC1", "NAME1", "a custom protein", "CUST1"},
+		{"custom database, no tags", "mydb|ACC1|NAME1 a custom protein",
+			"ACC1", "NAME1", "a custom protein", "ACC1"},
+		{"custom decoy", "rev_CUSTOM1|ACC1|NAME1 a custom protein",
+			"ACC1", "NAME1", "a custom protein", "ACC1"},
+		{"Ensembl ids in three fields", "ENSP1|ENST1|ENSG1",
+			"ENST1", "ENSG1", "", "ENST1"},
+		{"UniProt, no description", "sp|P02768|ALBU_HUMAN",
+			"P02768", "ALBU_HUMAN", "", "P02768"},
+		{"UniProt, no tags", "sp|P02768|ALBU_HUMAN Albumin",
+			"P02768", "ALBU_HUMAN", "Albumin", "P02768"},
+		{"UniProt", "sp|P02768|ALBU_HUMAN Albumin OS=Homo sapiens OX=9606 GN=ALB PE=1 SV=2",
+			"P02768", "ALBU_HUMAN", "Albumin", "ALB"},
+		{"UniProt, four fields", "sp|P02768|ALBU_HUMAN|x Albumin OS=Homo sapiens GN=ALB PE=1",
+			"P02768", "ALBU_HUMAN|x", "Albumin", "ALB"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := ProcessHeader(tt.header, "", Classify(tt.header, "rev_"), "rev_", false)
+			got := [4]string{r.ID, r.EntryName, r.ProteinName, r.GeneNames}
+			want := [4]string{tt.id, tt.entryName, tt.description, tt.gene}
+			if got != want {
+				t.Errorf("(ID, EntryName, ProteinName, GeneNames) = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A protein whose header names no gene is named by its Protein ID, or by its header's first word
+// where the Protein ID is the whole header.
+func TestProcessHeader_GeneFallback(t *testing.T) {
+	tests := []struct{ name, header, gene string }{
+		{"GENCODE gives its ENSG id",
+			"ENSP00000306285.13|ENST00000303177.13|ENSG00000171303.7|OTTHUMG00000013287.1|OTTHUMT00000036853.2|KCNK3-201|KCNK3|394|GN=KCNK3|potassium channel PE=1",
+			"ENSG00000171303.7"},
+		{"UniProt without GN=", "sp|P00974|BPT1_BOVIN Pancreatic trypsin inhibitor OS=Bos taurus OX=9913 PE=1 SV=2", "P00974"},
+		{"nuORF", "ENST00000000233.9_1_7:127229620-127230145:+|GN=ARF5 Out-of-Frame|nuORFdb_human PE=2",
+			"ENST00000000233.9_1_7:127229620-127230145:+|GN=ARF5"},
+		{"smORF", "BMS1P14_9:67334095-67328440:-|GN=BMS1P14|smORF_v4|Pseudogene| PE=2",
+			"BMS1P14_9:67334095-67328440:-|GN=BMS1P14|smORF_v4|Pseudogene|"},
+		{"generic, one word", "CUSTOM1", "CUSTOM1"},
+		{"UniRef", "UniRef100_P02768 Cluster: Albumin", "UniRef100_P02768"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := ProcessHeader(tt.header, "", Classify(tt.header, "rev_"), "rev_", false)
+			if r.GeneNames != tt.gene {
+				t.Errorf("GeneNames = %q, want %q", r.GeneNames, tt.gene)
+			}
+		})
+	}
+}

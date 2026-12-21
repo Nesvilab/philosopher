@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/Nesvilab/philosopher/lib/msg"
 )
@@ -50,9 +51,41 @@ func ProcessHeader(k, v string, class dbtype, tag string, verb bool) Record {
 	r.ProteinName = getProteinName(k, class, verb)
 	r.Organism = getOrganism(k, class, verb)
 	r.GeneNames = getGeneName(k, class, verb)
+	if r.GeneNames == "" {
+		r.GeneNames = fallbackGene(r.ID, k, r.PartHeader)
+	}
 	r.ProteinExistence = getProteinExistence(k, class, verb)
 
 	return r
+}
+
+// fallbackGene names the gene of a protein whose header names none: its Protein ID, or the first
+// word of its header where the Protein ID is the whole header (a header of no known database, such
+// as a nuORF's), whose description is no part of a name.
+func fallbackGene(id, header, partHeader string) string {
+	if id == header {
+		return partHeader
+	}
+	return id
+}
+
+// firstWord is a header's text before its first whitespace.
+func firstWord(header string) string {
+	if i := strings.IndexFunc(header, unicode.IsSpace); i >= 0 {
+		return header[:i]
+	}
+	return header
+}
+
+// threeFields returns the accession and the name of a header whose first word has exactly three
+// '|' fields, x|ACC|NAME, whatever its first field (sp, tr, rev_sp, CUSTOM1). ok is false for any
+// other header, and for an empty ACC.
+func threeFields(header string) (acc, name string, ok bool) {
+	f := strings.Split(firstWord(header), "|")
+	if len(f) != 3 || f[1] == "" {
+		return "", "", false
+	}
+	return f[1], f[2], true
 }
 
 var getProteinExistence_uniprot = regexp.MustCompile(`\sPE\=(\d+)(?:\s|$)`)
@@ -248,6 +281,18 @@ func getProteinName(header string, class dbtype, verb bool) (match string) {
 
 	if reg == nil || len(reg) != 4 {
 
+		// A UniProt-style header the pattern does not read (no NAME_SPECIES, no OS= tags) is
+		// described by the text after its first word, up to its OS= tag.
+		if class == uniprot {
+			rest := header[len(firstWord(header)):]
+			if os := strings.Index(rest, " OS="); os >= 0 {
+				rest = rest[:os]
+			}
+			if rest = strings.TrimSpace(rest); rest != "" {
+				return rest
+			}
+		}
+
 		if verb {
 			m := fmt.Sprintf("[protein name]\n%s", header)
 			msg.ParsingFASTAHeader(errors.New(m), "info")
@@ -284,6 +329,9 @@ func getEntryName(header string, class dbtype, verb bool) (match string) {
 	case ncbi:
 		r = getEntryNameNcbi
 	case uniprot:
+		if _, name, ok := threeFields(header); ok {
+			return name
+		}
 		r = getEntryNameUniprot
 	case uniref:
 		r = getEntryNameUniref
@@ -335,6 +383,9 @@ func getID(header string, class dbtype, verb bool) (match string) {
 	case ncbi:
 		r = getIDNcbi
 	case uniprot:
+		if acc, _, ok := threeFields(header); ok {
+			return acc
+		}
 		r = getIDUniprot
 	case uniref:
 		r = getIDUniref
@@ -394,7 +445,11 @@ func Classify(s, decoyTag string) dbtype {
 		seq = seq[len(decoyTag):]
 	}
 
+	// UniProt: an sp|, tr| or db| header, and any header whose first word has exactly three '|'
+	// fields, x|ACC|NAME, whatever its first field.
 	if strings.HasPrefix(seq, "sp|") || strings.HasPrefix(seq, "tr|") || strings.HasPrefix(seq, "db|") {
+		return uniprot
+	} else if _, _, ok := threeFields(seq); ok {
 		return uniprot
 	} else if strings.HasPrefix(seq, "AP_") || strings.HasPrefix(seq, "NP_") || strings.HasPrefix(seq, "YP_") || strings.HasPrefix(seq, "XP_") || strings.HasPrefix(seq, "ZP") || strings.HasPrefix(seq, "WP_") {
 		return ncbi
