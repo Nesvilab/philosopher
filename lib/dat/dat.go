@@ -646,7 +646,8 @@ func (d *Base) RestoreWithPath(p string) {
 	d.restoreImpl(path)
 }
 
-// reverseSeq returns its argument string reversed rune-wise left to right.
+// reverseSeq returns its argument string reversed rune-wise left to right, with a leading M kept
+// in place.
 func reverseSeq(s string) string {
 
 	var index = 0
@@ -656,7 +657,7 @@ func reverseSeq(s string) string {
 		index = 1
 	}
 
-	for i, j := index, len(r)-1; i < len(r)/2; i, j = i+1, j-1 {
+	for i, j := index, len(r)-1; i < j; i, j = i+1, j-1 {
 		r[i], r[j] = r[j], r[i]
 	}
 	return string(r)

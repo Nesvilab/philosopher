@@ -1,3 +1,10 @@
+Release notes for Philosopher v5.2.4
+
+- Fix the decoys 'database' makes: a protein that starts with M and has an odd length is now
+  reversed in full behind its M. The two residues at the middle of the reversed part used to stay
+  in their target order, so MTARGETSEQR gave MRQESETGRAT instead of MRQESTEGRAT. About half the
+  decoys of a UniProt proteome change, each by those two residues.
+
 Release notes for Philosopher v5.2.1
 
 - Overhaul the group FDR filtering: 'filter --group' now takes a comma-separated list of the
